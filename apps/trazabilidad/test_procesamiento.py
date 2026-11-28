@@ -432,6 +432,7 @@ class ProcesamientoTests(DatosProcesamiento, TestCase):
         url = reverse("admin:trazabilidad_rutaproceso_add")
         datos = {
             "especie": self.especie.pk, "nombre": "Ruta desde Admin", "activo": "on",
+            "linea_elaboracion": "CONGELADO", "tipo_producto": "CRUDO IQF",
             "etapas-TOTAL_FORMS": "2", "etapas-INITIAL_FORMS": "0",
             "etapas-MIN_NUM_FORMS": "0", "etapas-MAX_NUM_FORMS": "1000",
             "etapas-0-orden": "1", "etapas-0-tipo_proceso": self.tipos["FILETEO"].pk,
@@ -450,7 +451,8 @@ class ProcesamientoTests(DatosProcesamiento, TestCase):
         self.iniciar()
         administrador = Usuario.objects.create_superuser(username="admin_desactivar")
         self.client.force_login(administrador)
-        datos = {"predeterminada": "on", "etapas-TOTAL_FORMS": "3", "etapas-INITIAL_FORMS": "3",
+        datos = {"predeterminada": "on", "linea_elaboracion": "CONGELADO", "tipo_producto": "CRUDO IQF",
+                 "etapas-TOTAL_FORMS": "3", "etapas-INITIAL_FORMS": "3",
                  "etapas-MIN_NUM_FORMS": "0", "etapas-MAX_NUM_FORMS": "1000", "_save": "Guardar"}
         for i, etapa in enumerate(self.etapas):
             datos[f"etapas-{i}-id"] = etapa.pk

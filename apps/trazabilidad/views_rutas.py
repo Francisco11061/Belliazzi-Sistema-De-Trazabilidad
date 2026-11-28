@@ -7,8 +7,9 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_http_methods, require_POST
 from apps.usuarios.permisos import jefe_o_encargada_requerido
 from .models import Especie, RutaProceso, TipoProceso
-from .forms_rutas import RutaGestionForm, OperacionGestionForm, SecuenciaFormSet, SeleccionOperacionesForm
-from .services_rutas import guardar_ruta, guardar_operacion, estado_ruta, nombre_para_secuencia, rutas_equivalentes
+from .forms_rutas import ClasificacionRutaForm, RutaGestionForm, OperacionGestionForm, SecuenciaFormSet, SeleccionOperacionesForm
+from .services_rutas import (CAMPOS_CLASIFICACION, clasificar_ruta, guardar_ruta, guardar_operacion, estado_ruta,
+    nombre_para_secuencia, rutas_equivalentes)
 from .selectors import partidas_con_situacion, presentar_partida
 from .services import iniciar_procesamiento
 
@@ -43,16 +44,30 @@ def editar_ruta(request, pk=None, duplicar=False):
     etapas = list(ruta.etapas.values("tipo_proceso", "orden")) if ruta else []
     secuencia = SecuenciaFormSet(request.POST if request.method == "POST" else None, prefix="etapas",
         initial=[{"tipo_proceso": e["tipo_proceso"], "ORDER": e["orden"]} for e in etapas])
-    if request.method == "POST" and all([form.is_valid(), secuencia.is_valid()]):
+    clasificacion = ClasificacionRutaForm(request.POST if request.method == "POST" else None,
+        initial={c: getattr(ruta, c) for c in CAMPOS_CLASIFICACION} if ruta else None)
+    if request.method == "POST" and bloqueada:
+        # Con historial solo se completa cómo se declara el producto; el proceso no cambia.
+        if clasificacion.is_valid():
+            try:
+                clasificar_ruta(usuario=request.user, ruta=ruta, **clasificacion.cleaned_data)
+            except ValidationError as error:
+                error_form(clasificacion, error)
+            else:
+                messages.success(request, "Datos para Sernapesca guardados.")
+                return redirect("trazabilidad:rutas")
+    elif request.method == "POST" and all([form.is_valid(), secuencia.is_valid(), clasificacion.is_valid()]):
         try:
-            guardar_ruta(usuario=request.user, ruta=None if duplicar else ruta, operaciones=secuencia.operaciones(), **form.cleaned_data)
+            guardar_ruta(usuario=request.user, ruta=None if duplicar else ruta, operaciones=secuencia.operaciones(),
+                         clasificacion=clasificacion.cleaned_data, **form.cleaned_data)
         except (ValidationError, IntegrityError) as error:
             error_form(form, error)
         else:
             messages.success(request, "Ruta guardada.")
             return redirect("trazabilidad:rutas")
     return render(request, "trazabilidad/rutas/form.html", {"form": form, "secuencia": secuencia, "ruta": ruta,
-        "bloqueada": bloqueada, "titulo": "Duplicar ruta" if duplicar else "Editar ruta" if ruta else "Nueva ruta"})
+        "clasificacion": clasificacion, "bloqueada": bloqueada,
+        "titulo": "Duplicar ruta" if duplicar else "Editar ruta" if ruta else "Nueva ruta"})
 
 
 @jefe_o_encargada_requerido

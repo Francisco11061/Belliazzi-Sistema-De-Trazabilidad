@@ -1,0 +1,81 @@
+from django.test import TestCase
+from django.urls import reverse
+
+from apps.usuarios.models import Rol, Usuario
+
+from .canasta import presentacion_sugerida
+from .models import RutaProceso
+from .test_gestion_rutas import DatosGestionRutas
+
+
+class PresentacionSugeridaTests(TestCase):
+    def test_presentacion_segun_operaciones(self):
+        for codigos, esperado in (
+            (["DESCABEZADO", "FILETEO", "EMPARRILLADO"], "FILETE"),
+            (["DESCABEZADO", "EVISCERADO", "GLASEADO", "EMPARRILLADO"], "EVISCERADO SIN CABEZA / HG"),
+            (["EVISCERADO", "EMPARRILLADO"], "ENTERO SIN VISCERAS/HON"),
+            (["DESCABEZADO"], "DESCABEZADO"),
+            (["GLASEADO", "EMPARRILLADO"], ""),
+        ):
+            self.assertEqual(presentacion_sugerida(codigos), esperado, codigos)
+
+
+class ClasificacionRutaTests(DatosGestionRutas, TestCase):
+    def setUp(self):
+        self.preparar()
+        self.client.force_login(self.jefe)
+
+    def clasificacion(self, **kwargs):
+        datos = {"linea_elaboracion": "CONGELADO", "tipo_producto": "CRUDO IQF", "presentacion": "FILETE",
+                 "tipo_presentacion": "SIN PIEL / SIN ESPINAS", "codigo_producto_sernapesca": "37774"}
+        datos.update(kwargs)
+        return datos
+
+    def test_ruta_nueva_sin_datos_queda_congelada_con_la_presentacion_de_sus_operaciones(self):
+        ruta = self.nueva()
+        self.assertEqual((ruta.linea_elaboracion, ruta.tipo_producto, ruta.presentacion, ruta.tipo_presentacion),
+                         ("CONGELADO", "CRUDO IQF", "FILETE", ""))
+
+    def test_crear_ruta_y_empezar_tambien_la_clasifica(self):
+        encargada = Usuario.objects.create_user(username="encargada_canasta", rol=Rol.objects.get(codigo="ENCARGADA"))
+        self.client.force_login(encargada)
+        url = reverse("trazabilidad:seleccionar_operaciones", args=[self.partida.pk])
+        self.client.post(url, self.secuencia_post(cantidad_kg="100", accion="crear"))
+        ruta = RutaProceso.objects.get(creado_por=encargada)
+        self.assertEqual((ruta.linea_elaboracion, ruta.presentacion), ("CONGELADO", "FILETE"))
+
+    def test_formulario_de_ruta_guarda_la_clasificacion(self):
+        datos = self.secuencia_post(nombre="Con datos", especie=self.especie.pk, activo="on", **self.clasificacion())
+        self.assertEqual(self.client.post(reverse("trazabilidad:nueva_ruta"), datos).status_code, 302)
+        ruta = RutaProceso.objects.get(nombre="Con datos")
+        self.assertEqual((ruta.tipo_presentacion, ruta.codigo_producto_sernapesca), ("SIN PIEL / SIN ESPINAS", "37774"))
+        copia = self.client.get(reverse("trazabilidad:duplicar_ruta", args=[ruta.pk]))
+        self.assertContains(copia, 'value="37774"')
+        datos.update(nombre="Codigo malo", codigo_producto_sernapesca="37-774", **{"etapas-0-tipo_proceso": self.tipos["DESCABEZADO"].pk})
+        self.assertContains(self.client.post(reverse("trazabilidad:nueva_ruta"), datos), "Solo números")
+        self.assertFalse(RutaProceso.objects.filter(nombre="Codigo malo").exists())
+
+    def test_ruta_con_historial_se_clasifica_sin_cambiar_el_proceso(self):
+        self.iniciar(ruta=self.ruta, cantidad="100")
+        url = reverse("trazabilidad:editar_ruta", args=[self.ruta.pk])
+        etapas = list(self.ruta.etapas.values_list("tipo_proceso_id", "orden"))
+        pagina = self.client.get(url)
+        self.assertContains(pagina, "Esta ruta ya se usó: sus operaciones no se cambian.")
+        self.assertContains(pagina, "Producto para Sernapesca")
+        datos = {**self.secuencia_post(nombre="Otro nombre", especie=self.otra_especie.pk), **self.clasificacion()}
+        self.assertRedirects(self.client.post(url, datos), reverse("trazabilidad:rutas"), fetch_redirect_response=False)
+        self.ruta.refresh_from_db()
+        self.assertEqual((self.ruta.nombre, self.ruta.especie), ("Filete IQF", self.especie))
+        self.assertEqual(list(self.ruta.etapas.values_list("tipo_proceso_id", "orden")), etapas)
+        self.assertEqual((self.ruta.presentacion, self.ruta.codigo_producto_sernapesca), ("FILETE", "37774"))
+        self.client.force_login(self.usuario)
+        self.assertEqual(self.client.post(url, self.clasificacion(codigo_producto_sernapesca="1")).status_code, 403)
+
+    def test_lista_avisa_lo_que_falta_para_sernapesca(self):
+        url = reverse("trazabilidad:rutas")
+        self.assertContains(self.client.get(url), "Completar datos para Sernapesca")
+        RutaProceso.objects.update(presentacion="FILETE", tipo_presentacion="SIN PIEL / SIN ESPINAS",
+                                   codigo_producto_sernapesca="37774")
+        respuesta = self.client.get(url)
+        self.assertNotContains(respuesta, "Completar datos para Sernapesca")
+        self.assertContains(respuesta, "Congelado · Crudo IQF · Filete · sin piel, sin espinas · código 37774")

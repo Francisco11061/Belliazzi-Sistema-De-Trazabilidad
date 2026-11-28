@@ -13,7 +13,9 @@ from django.urls import reverse
 from openpyxl import load_workbook
 
 from apps.inventario.models import Despacho, DetalleDespacho
-from apps.trazabilidad.models import Caja, ConsumoLote, DetalleRecepcion, MermaProceso, Pesaje, RutaProceso
+from apps.inventario.models import EstanciaCaja
+from apps.trazabilidad.models import (BodegaSernapesca, Caja, ConsumoLote, DetalleRecepcion, MermaProceso, Pesaje,
+    RutaProceso)
 from .excel_sernapesca import COLUMNAS, NOTA_ALCANCE
 from .forms import ReporteSernapescaForm
 from .selectors import obtener_abastecimiento_reporte, obtener_produccion_reporte, obtener_destino_reporte
@@ -26,6 +28,11 @@ class ReporteSernapescaTests(DatosDashboard, TestCase):
     def exportar(self, **kwargs):
         contenido, nombre = generar_reporte_apoyo_sernapesca(usuario=self.jefe, fecha_fin=date(2026, 9, 30), **kwargs)
         return load_workbook(BytesIO(contenido)), nombre
+
+    def celda(self, hoja, titulo, fila=2):
+        """Celda por nombre de columna: las hojas siguen el orden de Sernapesca y pueden crecer."""
+        columna = [c.value for c in hoja[1]].index(titulo) + 1
+        return hoja.cell(fila, columna)
 
     def aporte(self, lote, partida=None, kg="30.25"):
         partida = partida or self.partida()
@@ -162,7 +169,9 @@ class ReporteSernapescaTests(DatosDashboard, TestCase):
         self.assertEqual(filas[0]["sin_peso"], 1)
         for campo in ("merma", "descarte", "perdida"):
             self.assertEqual(filas[0][campo], Decimal("2.50"))
-        self.assertIn("referencia", COLUMNAS["Producción"][8][1])
+        titulos = {clave: titulo for clave, titulo, *_ in COLUMNAS["Producción"]}
+        for clave in ("postproceso", "merma", "toneladas_materia_prima"):
+            self.assertIn("referencia", titulos[clave])
 
     def test_multiples_aportes_y_origenes_historicos(self):
         lote = self.lote()
@@ -263,15 +272,64 @@ class ReporteSernapescaTests(DatosDashboard, TestCase):
         lote.ruta_proceso = RutaProceso.objects.create(nombre="Ruta reporte", especie=self.especie)
         lote.save()
         wb, _ = self.exportar()
-        self.assertEqual(wb["Producción"]["B2"].value, lote.codigo_lote)
-        self.assertEqual(wb["Producción"]["B2"].data_type, "s")
-        self.assertEqual(wb["Producción"]["B2"].number_format, "@")
-        self.assertEqual(wb["Producción"]["E2"].value, "Ruta reporte")
+        codigo = self.celda(wb["Producción"], "Lote")
+        self.assertEqual((codigo.value, codigo.data_type, codigo.number_format), (lote.codigo_lote, "s", "@"))
+        self.assertEqual(self.celda(wb["Producción"], "Ruta de procesamiento").value, "Ruta reporte")
 
     def test_destino_historico_sin_origen_ni_peso(self):
         self.despacho(pesos=(None,))
         wb, _ = self.exportar()
         hoja = wb["Destino"]
         self.assertEqual(hoja.max_row, 2)
-        for celda in ("D2", "E2", "F2", "M2", "N2"):
-            self.assertIsNone(hoja[celda].value)
+        for titulo in ("Destinatario", "RUT destinatario", "País destino", "Peso neto real caja (kg)", "Toneladas",
+                       "Folio de origen", "Línea de elaboración"):
+            self.assertIsNone(self.celda(hoja, titulo).value, titulo)
+
+    def test_produccion_en_el_orden_y_con_los_datos_del_formulario(self):
+        self.assertEqual([t for _, t, *_ in COLUMNAS["Producción"][:12]], [
+            "Fecha de elaboración", "Especie", "Línea de elaboración", "Tipo de producto", "Presentación",
+            "Tipo de presentación", "Código producto Sernapesca", "Toneladas elaboradas", "Lote", "Bodega",
+            "Código recurso Sernapesca (materia prima)", "Toneladas de materia prima procesada (referencia)"])
+        self.especie.codigo_sernapesca = "27"
+        self.especie.save()
+        lote = self.lote()
+        lote.ruta_proceso = RutaProceso.objects.create(
+            nombre="Filete", especie=self.especie, presentacion="FILETE", tipo_presentacion="SIN PIEL / SIN ESPINAS",
+            codigo_producto_sernapesca="37774")
+        lote.merma_cierre_kg, lote.terminado_en, lote.terminado_por = Decimal("0.50"), AHORA, self.jefe
+        lote.save()
+        partida = self.aporte(lote, kg="300.50")
+        otra = self.aporte(lote, kg="100")
+        fila = obtener_produccion_reporte(None, AHORA.date())[0]
+        self.assertEqual((fila["linea"], fila["tipo_producto"], fila["presentacion"], fila["tipo_presentacion"],
+                          fila["codigo_producto"], fila["codigo_recurso"]),
+                         ("CONGELADO", "CRUDO IQF", "FILETE", "SIN PIEL / SIN ESPINAS", "37774", "27"))
+        self.assertEqual(fila["toneladas"], Decimal("0.400"))  # 400,5 kg asignados − 0,5 kg cerrados como merma.
+        partida.refresh_from_db()
+        otra.refresh_from_db()
+        materia_prima = partida.cantidad_inicial_kg + otra.cantidad_inicial_kg
+        self.assertEqual(fila["toneladas_materia_prima"], (materia_prima / 1000).quantize(Decimal("0.001")))
+        self.assertEqual(fila["bodega"], "Almacenamiento")  # Sin cajas guardadas: la bodega por defecto.
+
+    def test_bodega_del_producto_es_la_de_la_camara_donde_se_guardo(self):
+        sur = BodegaSernapesca.objects.create(nombre="Bodega sur")
+        self.unidad.bodega_sernapesca = sur
+        self.unidad.save()
+        caja = self.caja(almacenada=True)
+        self.aporte(caja.lote_produccion)
+        # Después pasó por otra cámara sin bodega: cuenta la primera.
+        EstanciaCaja.objects.create(caja=caja, unidad_frio=self.mantencion, fecha_hora_ingreso=AHORA + timedelta(hours=1),
+                                    ingresado_por=self.jefe)
+        self.assertEqual(obtener_produccion_reporte(None, AHORA.date())[0]["bodega"], "Bodega sur")
+
+    def test_destino_en_toneladas_con_el_producto_de_la_ruta(self):
+        self.despacho(pesos=("24.50",))
+        caja = DetalleDespacho.objects.get().caja
+        caja.lote_produccion.ruta_proceso = RutaProceso.objects.create(nombre="HG", especie=self.especie,
+                                                                       presentacion="EVISCERADO SIN CABEZA / HG")
+        caja.lote_produccion.save()
+        fila = obtener_destino_reporte(None, AHORA.date())[0]
+        self.assertEqual((fila["toneladas"], fila["peso"]), (Decimal("0.025"), Decimal("24.50")))
+        self.assertEqual((fila["linea"], fila["presentacion"]), ("CONGELADO", "EVISCERADO SIN CABEZA / HG"))
+        wb, _ = self.exportar()
+        self.assertEqual(self.celda(wb["Destino"], "Toneladas").number_format, "0.000")

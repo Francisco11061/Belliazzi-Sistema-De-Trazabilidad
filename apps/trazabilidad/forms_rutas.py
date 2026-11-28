@@ -1,6 +1,7 @@
 from decimal import Decimal
 from django import forms
 from django.forms import BaseFormSet, formset_factory
+from . import canasta
 from .models import Especie, RutaProceso, TipoProceso
 from .services_rutas import secuencia_validada
 
@@ -11,6 +12,16 @@ class RutaGestionForm(forms.Form):
     descripcion = forms.CharField(required=False, label="Descripción", widget=forms.Textarea(attrs={"rows": 2}))
     activo = forms.BooleanField(required=False, initial=True, label="Activa")
     predeterminada = forms.BooleanField(required=False, label="Predeterminada para la especie")
+
+
+class ClasificacionRutaForm(forms.Form):
+    """Producto que resulta de la ruta, con los nombres de la canasta de Sernapesca."""
+    linea_elaboracion = forms.ChoiceField(label="Línea de elaboración", choices=canasta.LINEAS, initial="CONGELADO", required=False)
+    tipo_producto = forms.ChoiceField(label="Tipo de producto", choices=canasta.TIPOS_PRODUCTO, initial="CRUDO IQF", required=False)
+    presentacion = forms.ChoiceField(label="Presentación", choices=[("", "Según las operaciones"), *canasta.PRESENTACIONES], required=False)
+    tipo_presentacion = forms.ChoiceField(label="Tipo de presentación", choices=[("", "Sin definir"), *canasta.TIPOS_PRESENTACION], required=False)
+    codigo_producto_sernapesca = forms.RegexField(label="Código del producto en Sernapesca", regex=r"\A\d{1,12}\Z",
+        required=False, max_length=12, error_messages={"invalid": "Solo números, como aparece en la canasta de Sernapesca."})
 
 
 class OperacionGestionForm(forms.Form):

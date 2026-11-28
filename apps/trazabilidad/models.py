@@ -7,6 +7,7 @@ from django.core.validators import MinValueValidator, RegexValidator
 from django.db import models, transaction
 from django.utils import timezone
 
+from . import canasta
 from .formato import formatear_kg
 
 
@@ -272,6 +273,15 @@ class RutaProceso(models.Model):
     creado_en = models.DateTimeField(auto_now_add=True)
     creado_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
                                    related_name="rutas_creadas")
+    # Producto que resulta, según la canasta de Sernapesca. No cambia el proceso: se puede completar
+    # aunque la ruta ya tenga historial.
+    linea_elaboracion = models.CharField("Línea de elaboración", max_length=30, choices=canasta.LINEAS, default="CONGELADO")
+    tipo_producto = models.CharField("Tipo de producto", max_length=30, choices=canasta.TIPOS_PRODUCTO, default="CRUDO IQF")
+    presentacion = models.CharField("Presentación", max_length=60, choices=canasta.PRESENTACIONES, blank=True)
+    tipo_presentacion = models.CharField("Tipo de presentación", max_length=60, choices=canasta.TIPOS_PRESENTACION, blank=True)
+    codigo_producto_sernapesca = models.CharField(
+        "Código del producto en Sernapesca", max_length=12, blank=True,
+        validators=[RegexValidator(r"\A\d{1,12}\Z", "Solo números, como aparece en la canasta de Sernapesca.")])
 
     class Meta:
         ordering = ["especie__nombre", "nombre"]

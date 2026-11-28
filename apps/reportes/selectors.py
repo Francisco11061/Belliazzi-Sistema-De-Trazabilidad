@@ -354,7 +354,7 @@ def _produccion_reporte(inicio, fin):
 
 def _destino_reporte(inicio, fin):
     return _rango_reporte(DetalleDespacho.objects.select_related(
-        "despacho__registrado_por", "caja__lote_produccion__especie"
+        "despacho__registrado_por", "caja__lote_produccion__especie", "caja__lote_produccion__ruta_proceso"
     ), "despacho__fecha_hora_despacho", inicio, fin).order_by("despacho__fecha_hora_despacho", "despacho_id", "caja_id")
 
 
@@ -430,12 +430,37 @@ def obtener_abastecimiento_reporte(inicio, fin):
     return filas
 
 
+def _producto_ruta(ruta):
+    """Clasificación Sernapesca del producto, tomada de la ruta del lote."""
+    if not ruta:
+        return dict(linea="", tipo_producto="", presentacion="", tipo_presentacion="", codigo_producto="")
+    return dict(linea=ruta.linea_elaboracion, tipo_producto=ruta.tipo_producto, presentacion=ruta.presentacion,
+                tipo_presentacion=ruta.tipo_presentacion, codigo_producto=ruta.codigo_producto_sernapesca)
+
+
+def _bodega_lote(lote, defecto):
+    """Bodegas de las cámaras donde entró primero cada caja del lote; sin cajas guardadas, la por defecto."""
+    nombres = set()
+    for caja in lote.cajas.all():
+        estancias = [e for e in caja.estancias_reporte if e.unidad_frio.bodega_sernapesca_id]
+        if estancias:
+            nombres.add(estancias[0].unidad_frio.bodega_sernapesca.nombre)
+    if nombres:
+        return "; ".join(sorted(nombres))
+    return defecto.nombre if defecto else ""
+
+
 def obtener_produccion_reporte(inicio, fin):
+    from apps.inventario.models import EstanciaCaja
     sin_peso = Caja.objects.filter(lote_produccion_id=OuterRef("pk"), peso_neto_kg__isnull=True).order_by().values(
         "lote_produccion_id").annotate(n=Count("pk")).values("n")
-    lotes = _produccion_reporte(inicio, fin).annotate(cajas_sin_peso=Coalesce(Subquery(sin_peso), Value(0))).prefetch_related(
-        Prefetch("consumos", queryset=_aportes_reporte(referencias=True), to_attr="aportes_reporte")
+    lotes = _produccion_reporte(inicio, fin).select_related("ruta_proceso").annotate(
+        cajas_sin_peso=Coalesce(Subquery(sin_peso), Value(0))).prefetch_related(
+        Prefetch("consumos", queryset=_aportes_reporte(referencias=True), to_attr="aportes_reporte"),
+        Prefetch("cajas__estancias_inventario", to_attr="estancias_reporte", queryset=EstanciaCaja.objects.select_related(
+            "unidad_frio__bodega_sernapesca").order_by("fecha_hora_ingreso", "pk")),
     )
+    defecto = bodega_por_defecto()
     filas = []
     for lote in lotes:
         aportes = lote.aportes_reporte
@@ -455,8 +480,14 @@ def obtener_produccion_reporte(inicio, fin):
             notas.append("Sin peso postproceso: seguimientos " + ", ".join(sin_pesaje) + ".")
         if ambiguos:
             notas.append("Pesajes postproceso ambiguos excluidos: seguimientos " + ", ".join(ambiguos) + ".")
+        elaborado = lote.total_asignado - (lote.merma_cierre_kg or Decimal("0"))
         filas.append(dict(fecha=lote.fecha_elaboracion, lote=lote.codigo_lote, folio=_folios_reporte(aportes),
-                          especie=lote.especie.nombre, ruta=lote.ruta_proceso.nombre if lote.ruta_proceso else "",
+                          especie=lote.especie.nombre, **_producto_ruta(lote.ruta_proceso),
+                          toneladas=_toneladas(elaborado), bodega=_bodega_lote(lote, defecto),
+                          codigo_recurso=lote.especie.codigo_sernapesca,
+                          toneladas_materia_prima=_toneladas(sum((p.cantidad_inicial_kg for p in partidas.values()),
+                                                                 Decimal("0"))) if partidas else None,
+                          ruta=lote.ruta_proceso.nombre if lote.ruta_proceso else "",
                           seguimientos=", ".join(str(pk) for pk in partidas),
                           postproceso=sum(pesos, Decimal("0.00")) if pesos else None,
                           asignado=lote.total_asignado, merma=mermas["MERMA"] if partidas else None,
@@ -480,7 +511,9 @@ def obtener_destino_reporte(inicio, fin):
                           rut=despacho.rut_destinatario, pais=despacho.pais_destino,
                           tipo_documento=despacho.tipo_documento, numero_documento=despacho.numero_documento,
                           fecha_documento=despacho.fecha_documento, caja=caja.pk, lote=lote.codigo_lote,
-                          especie=lote.especie.nombre, peso=caja.peso_neto_kg,
+                          especie=lote.especie.nombre, **_producto_ruta(lote.ruta_proceso),
+                          toneladas=_toneladas(caja.peso_neto_kg) if caja.peso_neto_kg is not None else None,
+                          peso=caja.peso_neto_kg,
                           folio=_folios_reporte(lote.aportes_reporte), usuario=_usuario_reporte(despacho.registrado_por),
                           observaciones=despacho.observaciones))
     return filas

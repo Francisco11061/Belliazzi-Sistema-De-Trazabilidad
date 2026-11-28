@@ -4,8 +4,11 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.usuarios.permisos import tiene_rol
+from .canasta import presentacion_sugerida
 from .models import Especie, RutaProceso, EtapaRutaProceso, TipoProceso
 from .rutas import validar_etapas_ruta
+
+CAMPOS_CLASIFICACION = ("linea_elaboracion", "tipo_producto", "presentacion", "tipo_presentacion", "codigo_producto_sernapesca")
 
 
 def exigir_gestion(usuario):
@@ -34,8 +37,18 @@ def rutas_equivalentes(especie, ids, *, excluir=None):
             and all(e.tipo_proceso.activo for e in r.etapas.all())]
 
 
+def _clasificar(ruta, datos, etapas=None):
+    for campo in CAMPOS_CLASIFICACION:
+        if datos.get(campo):
+            setattr(ruta, campo, datos[campo])
+        elif campo not in ("linea_elaboracion", "tipo_producto"):
+            setattr(ruta, campo, "")
+    if not ruta.presentacion and etapas:
+        ruta.presentacion = presentacion_sugerida(e.tipo_proceso.codigo for e in etapas)
+
+
 @transaction.atomic
-def guardar_ruta(*, usuario, especie, nombre, descripcion, activo, predeterminada, operaciones, ruta=None):
+def guardar_ruta(*, usuario, especie, nombre, descripcion, activo, predeterminada, operaciones, ruta=None, clasificacion=None):
     exigir_gestion(usuario)
     especies = {especie.pk}
     if ruta:
@@ -55,6 +68,9 @@ def guardar_ruta(*, usuario, especie, nombre, descripcion, activo, predeterminad
     ruta = ruta or RutaProceso(creado_por=usuario)
     ruta.especie, ruta.nombre, ruta.descripcion = especie, nombre.strip(), descripcion.strip()
     ruta.activo, ruta.predeterminada = activo, predeterminada
+    # Sin datos de Sernapesca (por ejemplo, «Crear ruta y empezar»): congelado, crudo IQF y la
+    # presentación que dan las operaciones.
+    _clasificar(ruta, clasificacion or {}, etapas)
     ruta.full_clean()
     ruta.save()
     if predeterminada:
@@ -93,6 +109,17 @@ def nombre_para_secuencia(especie, ids):
     while RutaProceso.objects.filter(especie=especie, nombre__iexact=nombre).exists():
         nombre, n = f"{base} ({n})", n + 1
     return nombre
+
+
+@transaction.atomic
+def clasificar_ruta(*, usuario, ruta, **datos):
+    """Producto según Sernapesca. No toca el proceso, así que vale también para rutas con historial."""
+    exigir_gestion(usuario)
+    ruta = RutaProceso.objects.select_for_update().get(pk=ruta.pk)
+    _clasificar(ruta, datos, list(ruta.etapas.select_related("tipo_proceso")))
+    ruta.full_clean()
+    ruta.save(update_fields=list(CAMPOS_CLASIFICACION))
+    return ruta
 
 
 @transaction.atomic
