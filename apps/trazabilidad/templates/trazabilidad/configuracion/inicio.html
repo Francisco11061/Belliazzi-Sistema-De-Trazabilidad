@@ -5,7 +5,7 @@
 <div class="min-w-0 space-y-8">
     <h1 class="text-2xl font-semibold md:text-3xl">Configuración</h1>
 
-    {% with clases_tabla="w-full min-w-[36rem] text-left text-sm [&_th]:px-4 [&_th]:py-3 [&_th]:font-medium [&_th]:text-slate-600 [&_td]:px-4 [&_td]:py-3 [&_tbody_tr]:border-t [&_tbody_tr]:border-slate-100" %}
+    {% with clases_tabla="w-full min-w-[36rem] text-left text-sm [overflow-wrap:normal] [&_th]:px-4 [&_th]:py-3 [&_th]:font-medium [&_th]:text-slate-600 [&_td]:px-4 [&_td]:py-3 [&_tbody_tr]:border-t [&_tbody_tr]:border-slate-100" %}
     <section id="especies" class="scroll-mt-24 rounded-2xl border border-slate-200 bg-white">
         <header class="flex flex-wrap items-center justify-between gap-3 p-5"><h2 class="text-lg font-semibold">Especies</h2><a href="{% url 'trazabilidad:nuevo_catalogo' 'especies' %}" class="inline-flex min-h-11 items-center rounded-lg bg-cyan-700 px-4 text-sm font-semibold text-white hover:bg-cyan-800">Agregar especie</a></header>
         <div class="overflow-x-auto"><table class="{{ clases_tabla }}"><thead><tr><th>Especie</th><th>Código de lote</th><th>Código Sernapesca</th><th>Estado</th><th><span class="sr-only">Acciones</span></th></tr></thead><tbody>
