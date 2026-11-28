@@ -60,3 +60,24 @@ def presentacion_sugerida(codigos):
     if "DESCABEZADO" in codigos:
         return "DESCABEZADO"
     return ""
+
+
+# Operaciones que cambian cómo viene el corte. Se crean en la migración 0023 con estos códigos.
+DESPIELADO, DESESPINADO, DESESCAMADO = "DESPIELADO", "DESESPINADO", "DESESCAMADO"
+CORTES_CON_PIEL = {"FILETE", "FILETE MARIPOSA", "FILETE REBANADO / RODAJAS / STEAK", "LOMOS / LOINS",
+                   "PORCIONES O TROZOS", "EVISCERADO SIN CABEZA / HG", "DESCABEZADO", "TRONCO / H.G.T.", "BELLY"}
+
+
+def tipo_presentacion_sugerida(codigos, presentacion):
+    """Piel, espinas y escamas según los pasos de la ruta: lo que no se saca, queda.
+
+    En los enteros (agallas) no hay paso que lo indique, así que queda sin definir.
+    """
+    if presentacion not in CORTES_CON_PIEL:
+        return ""
+    codigos = set(codigos)
+    espinas = "SIN ESPINAS" if DESESPINADO in codigos else "CON ESPINAS"
+    if DESPIELADO in codigos:
+        return f"SIN PIEL / {espinas}"
+    escamas = "SIN ESCAMAS" if DESESCAMADO in codigos else "CON ESCAMAS"
+    return f"CON PIEL / {espinas} / {escamas}"

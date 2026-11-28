@@ -3,8 +3,8 @@ from django.urls import reverse
 
 from apps.usuarios.models import Rol, Usuario
 
-from .canasta import presentacion_sugerida
-from .models import RutaProceso
+from .canasta import presentacion_sugerida, tipo_presentacion_sugerida
+from .models import RutaProceso, TipoProceso
 from .test_gestion_rutas import DatosGestionRutas
 
 
@@ -19,6 +19,22 @@ class PresentacionSugeridaTests(TestCase):
         ):
             self.assertEqual(presentacion_sugerida(codigos), esperado, codigos)
 
+    def test_tipo_de_presentacion_segun_pasos(self):
+        for codigos, presentacion, esperado in (
+            (["FILETEO"], "FILETE", "CON PIEL / CON ESPINAS / CON ESCAMAS"),
+            (["FILETEO", "DESESCAMADO"], "FILETE", "CON PIEL / CON ESPINAS / SIN ESCAMAS"),
+            (["FILETEO", "DESESPINADO", "DESESCAMADO"], "FILETE", "CON PIEL / SIN ESPINAS / SIN ESCAMAS"),
+            (["FILETEO", "DESPIELADO"], "FILETE", "SIN PIEL / CON ESPINAS"),
+            (["FILETEO", "DESPIELADO", "DESESPINADO", "DESESCAMADO"], "FILETE", "SIN PIEL / SIN ESPINAS"),
+            (["DESCABEZADO", "EVISCERADO"], "EVISCERADO SIN CABEZA / HG", "CON PIEL / CON ESPINAS / CON ESCAMAS"),
+            (["EVISCERADO"], "ENTERO SIN VISCERAS/HON", ""),  # Agallas: sin paso que lo diga.
+        ):
+            self.assertEqual(tipo_presentacion_sugerida(codigos, presentacion), esperado, codigos)
+
+    def test_las_operaciones_existen_en_el_catalogo(self):
+        self.assertEqual(set(TipoProceso.objects.filter(codigo__in=["DESPIELADO", "DESESPINADO", "DESESCAMADO"])
+                             .values_list("nombre", flat=True)), {"Despielado", "Desespinado", "Desescamado"})
+
 
 class ClasificacionRutaTests(DatosGestionRutas, TestCase):
     def setUp(self):
@@ -31,10 +47,21 @@ class ClasificacionRutaTests(DatosGestionRutas, TestCase):
         datos.update(kwargs)
         return datos
 
-    def test_ruta_nueva_sin_datos_queda_congelada_con_la_presentacion_de_sus_operaciones(self):
+    def test_ruta_nueva_sin_datos_toma_todo_de_sus_operaciones(self):
         ruta = self.nueva()
         self.assertEqual((ruta.linea_elaboracion, ruta.tipo_producto, ruta.presentacion, ruta.tipo_presentacion),
-                         ("CONGELADO", "CRUDO IQF", "FILETE", ""))
+                         ("CONGELADO", "CRUDO IQF", "FILETE", "CON PIEL / CON ESPINAS / CON ESCAMAS"))
+
+    def test_ruta_nueva_toma_piel_espinas_y_escamas_de_sus_pasos(self):
+        pasos = {c: TipoProceso.objects.get(codigo=c).pk for c in ("DESPIELADO", "DESESPINADO")}
+        ruta = self.nueva(nombre="Filete limpio", operaciones=[self.tipos["FILETEO"].pk, pasos["DESPIELADO"], pasos["DESESPINADO"]])
+        self.assertEqual((ruta.presentacion, ruta.tipo_presentacion), ("FILETE", "SIN PIEL / SIN ESPINAS"))
+        # Al editar no se recalcula: lo que eligió el jefe o la encargada se respeta.
+        editada = self.nueva(ruta=ruta, nombre="Filete limpio", operaciones=[self.tipos["FILETEO"].pk],
+                             clasificacion={"tipo_presentacion": "SIN PIEL / SIN ESPINAS"})
+        self.assertEqual(editada.tipo_presentacion, "SIN PIEL / SIN ESPINAS")
+        # Las rutas que ya existían no se completan solas.
+        self.assertEqual(RutaProceso.objects.get(pk=self.ruta.pk).tipo_presentacion, "")
 
     def test_crear_ruta_y_empezar_tambien_la_clasifica(self):
         encargada = Usuario.objects.create_user(username="encargada_canasta", rol=Rol.objects.get(codigo="ENCARGADA"))
