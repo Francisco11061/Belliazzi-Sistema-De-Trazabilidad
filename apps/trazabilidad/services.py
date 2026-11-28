@@ -11,7 +11,7 @@ from apps.usuarios.permisos import ROL_ENCARGADA, ROL_JEFE, ROL_OPERARIA, tiene_
 from .formato import formatear_kg
 from .permisos_correccion import puede_corregir
 from .models import Correccion, DetalleRecepcion, Especie, OrigenSernapesca, PartidaProceso, Recepcion
-from .models import EstanciaPartida, EventoProceso, TipoProceso, UnidadFrio, RutaProceso, Pesaje, MermaProceso
+from .models import EstanciaPartida, EventoProceso, TipoProceso, UnidadFrio, RutaProceso, EtapaRutaProceso, Pesaje, MermaProceso
 from .selectors import recepcion_con_actividad, partidas_con_situacion, SITUACIONES_MERMA
 from .rutas import validar_etapas_ruta
 from .models import LoteProduccion, ConsumoLote
@@ -455,6 +455,16 @@ def finalizar_etapa_proceso(*, partida, etapa, usuario):
     evento.finalizado_por = usuario
     evento.save(update_fields=["fecha_hora_termino", "finalizado_por"])
     return evento
+
+
+@transaction.atomic
+def finalizar_y_seguir(*, partida, etapa, usuario):
+    """Cierra la etapa en curso y empieza la siguiente en el mismo clic (sin tiempo de espera entre ambas)."""
+    evento = finalizar_etapa_proceso(partida=partida, etapa=etapa, usuario=usuario)
+    siguiente = EtapaRutaProceso.objects.filter(ruta_id=etapa.ruta_id, orden__gt=etapa.orden).order_by("orden").first()
+    if siguiente is None:
+        return evento, None
+    return evento, iniciar_etapa_proceso(partida=partida, etapa=siguiente, usuario=usuario)
 
 
 @transaction.atomic

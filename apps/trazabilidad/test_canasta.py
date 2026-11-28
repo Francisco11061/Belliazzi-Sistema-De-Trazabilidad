@@ -3,7 +3,7 @@ from django.urls import reverse
 
 from apps.usuarios.models import Rol, Usuario
 
-from .canasta import presentacion_sugerida, tipo_presentacion_sugerida
+from .canasta import presentacion_sugerida
 from .models import RutaProceso, TipoProceso
 from .test_gestion_rutas import DatosGestionRutas
 
@@ -19,21 +19,9 @@ class PresentacionSugeridaTests(TestCase):
         ):
             self.assertEqual(presentacion_sugerida(codigos), esperado, codigos)
 
-    def test_tipo_de_presentacion_segun_pasos(self):
-        for codigos, presentacion, esperado in (
-            (["FILETEO"], "FILETE", "CON PIEL / CON ESPINAS / CON ESCAMAS"),
-            (["FILETEO", "DESESCAMADO"], "FILETE", "CON PIEL / CON ESPINAS / SIN ESCAMAS"),
-            (["FILETEO", "DESESPINADO", "DESESCAMADO"], "FILETE", "CON PIEL / SIN ESPINAS / SIN ESCAMAS"),
-            (["FILETEO", "DESPIELADO"], "FILETE", "SIN PIEL / CON ESPINAS"),
-            (["FILETEO", "DESPIELADO", "DESESPINADO", "DESESCAMADO"], "FILETE", "SIN PIEL / SIN ESPINAS"),
-            (["DESCABEZADO", "EVISCERADO"], "EVISCERADO SIN CABEZA / HG", "CON PIEL / CON ESPINAS / CON ESCAMAS"),
-            (["EVISCERADO"], "ENTERO SIN VISCERAS/HON", ""),  # Agallas: sin paso que lo diga.
-        ):
-            self.assertEqual(tipo_presentacion_sugerida(codigos, presentacion), esperado, codigos)
-
-    def test_las_operaciones_existen_en_el_catalogo(self):
-        self.assertEqual(set(TipoProceso.objects.filter(codigo__in=["DESPIELADO", "DESESPINADO", "DESESCAMADO"])
-                             .values_list("nombre", flat=True)), {"Despielado", "Desespinado", "Desescamado"})
+    def test_piel_espinas_y_escamas_no_son_pasos(self):
+        # Se eligen en la ruta; agregarlos como operaciones sumaría dos clics por paso a la operaria.
+        self.assertFalse(TipoProceso.objects.filter(codigo__in=["DESPIELADO", "DESESPINADO", "DESESCAMADO"]).exists())
 
 
 class ClasificacionRutaTests(DatosGestionRutas, TestCase):
@@ -47,21 +35,15 @@ class ClasificacionRutaTests(DatosGestionRutas, TestCase):
         datos.update(kwargs)
         return datos
 
-    def test_ruta_nueva_sin_datos_toma_todo_de_sus_operaciones(self):
+    def test_ruta_nueva_sin_datos_toma_la_presentacion_de_sus_operaciones(self):
         ruta = self.nueva()
         self.assertEqual((ruta.linea_elaboracion, ruta.tipo_producto, ruta.presentacion, ruta.tipo_presentacion),
-                         ("CONGELADO", "CRUDO IQF", "FILETE", "CON PIEL / CON ESPINAS / CON ESCAMAS"))
+                         ("CONGELADO", "CRUDO IQF", "FILETE", ""))
 
-    def test_ruta_nueva_toma_piel_espinas_y_escamas_de_sus_pasos(self):
-        pasos = {c: TipoProceso.objects.get(codigo=c).pk for c in ("DESPIELADO", "DESESPINADO")}
-        ruta = self.nueva(nombre="Filete limpio", operaciones=[self.tipos["FILETEO"].pk, pasos["DESPIELADO"], pasos["DESESPINADO"]])
+    def test_tipo_de_presentacion_se_elige_en_la_ruta(self):
+        ruta = self.nueva(nombre="Filete sin piel", clasificacion={"tipo_presentacion": "SIN PIEL / SIN ESPINAS"})
         self.assertEqual((ruta.presentacion, ruta.tipo_presentacion), ("FILETE", "SIN PIEL / SIN ESPINAS"))
-        # Al editar no se recalcula: lo que eligió el jefe o la encargada se respeta.
-        editada = self.nueva(ruta=ruta, nombre="Filete limpio", operaciones=[self.tipos["FILETEO"].pk],
-                             clasificacion={"tipo_presentacion": "SIN PIEL / SIN ESPINAS"})
-        self.assertEqual(editada.tipo_presentacion, "SIN PIEL / SIN ESPINAS")
-        # Las rutas que ya existían no se completan solas.
-        self.assertEqual(RutaProceso.objects.get(pk=self.ruta.pk).tipo_presentacion, "")
+        self.assertEqual(list(ruta.etapas.values_list("tipo_proceso__codigo", flat=True)), ["FILETEO"])  # Sin pasos extra.
 
     def test_crear_ruta_y_empezar_tambien_la_clasifica(self):
         encargada = Usuario.objects.create_user(username="encargada_canasta", rol=Rol.objects.get(codigo="ENCARGADA"))
@@ -76,14 +58,11 @@ class ClasificacionRutaTests(DatosGestionRutas, TestCase):
         self.assertEqual(self.client.post(reverse("trazabilidad:nueva_ruta"), datos).status_code, 302)
         ruta = RutaProceso.objects.get(nombre="Con datos")
         self.assertEqual((ruta.tipo_presentacion, ruta.codigo_producto_sernapesca), ("SIN PIEL / SIN ESPINAS", "37774"))
-        # La copia conserva la línea y la presentación; tipo y código se vuelven a definir.
+        # La copia trae todo: para un filete con piel se cambia solo el tipo de presentación.
         copia = self.client.get(reverse("trazabilidad:duplicar_ruta", args=[ruta.pk]))
-        self.assertContains(copia, '<option value="FILETE" selected>')
-        self.assertNotContains(copia, 'value="37774"')
-        self.assertContains(copia, '<option value="" selected>Según las operaciones</option>', count=1, html=False)
-        edicion = self.client.get(reverse("trazabilidad:editar_ruta", args=[ruta.pk])).content.decode()
-        tipo = edicion[edicion.index('name="tipo_presentacion"'):]
-        self.assertNotIn("Según las operaciones", tipo[:tipo.index("</select>")])
+        self.assertContains(copia, '<option value="SIN PIEL / SIN ESPINAS" selected>')
+        self.assertContains(copia, 'value="37774"')
+        self.assertContains(copia, "No es un paso del proceso.")
         datos.update(nombre="Codigo malo", codigo_producto_sernapesca="37-774", **{"etapas-0-tipo_proceso": self.tipos["DESCABEZADO"].pk})
         self.assertContains(self.client.post(reverse("trazabilidad:nueva_ruta"), datos), "Solo números")
         self.assertFalse(RutaProceso.objects.filter(nombre="Codigo malo").exists())

@@ -4,6 +4,8 @@ Entrega local del 23 de octubre de 2026. No se realizaron commits, push, merge n
 
 > **Cambio del 28 de noviembre de 2026 (marcha blanca).** La encargada administra rutas y operaciones igual que el jefe. Las solicitudes de rutas se eliminaron: en «Seleccionar operaciones», si la secuencia no calza con ninguna ruta, el jefe o la encargada la crean ahí mismo con «Crear ruta y empezar». La operaria trabaja solo con las rutas habituales y no accede a «Seleccionar operaciones». Cada ruta registra quién la creó. Las migraciones `0019_ruta_creado_por` y `0020_quitar_solicitudes_ruta` aplican estos cambios; la segunda borra las tablas de solicitudes. Las secciones siguientes se actualizaron; las menciones a solicitudes en los archivos quedan como historial.
 
+> **Mismo día, más tarde.** El tipo de presentación (con o sin piel, espinas y escamas) se elige en la ruta, en «Producto para Sernapesca»; no son pasos del proceso, para no sumar clics a la operaria. Para un filete sin piel se duplica la ruta y se cambia solo ese dato. Al trabajar un paso con otro a continuación, «Terminar y empezar …» cierra uno y abre el siguiente en un clic; «Solo terminar» se mantiene para cuando hay espera entre pasos.
+
 ## Funcionalidades y pantallas
 
 - Gestión del catálogo de rutas por especie: búsqueda, filtros, secuencias ordenadas, edición de configuraciones no utilizadas, duplicación, activación y predeterminada.

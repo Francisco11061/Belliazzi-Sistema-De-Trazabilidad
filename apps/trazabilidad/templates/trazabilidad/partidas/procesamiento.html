@@ -53,6 +53,11 @@
                 </div>
                 {% if fila.puede_iniciar %}
                 <form method="post" data-loading-text="Guardando…" action="{% url 'trazabilidad:iniciar_etapa' partida.pk fila.etapa.pk %}" class="mt-4">{% csrf_token %}{% resumen_errores %}<button type="submit" class="w-full rounded-lg bg-cyan-700 px-4 py-3 text-sm font-semibold text-white hover:bg-cyan-800 sm:w-auto">Iniciar etapa<span class="sr-only"> {{ fila.etapa.tipo_proceso.nombre }}</span></button></form>
+                {% elif fila.puede_finalizar and fila.siguiente %}
+                <div class="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
+                    <form method="post" data-loading-text="Guardando…" action="{% url 'trazabilidad:finalizar_y_seguir' partida.pk fila.etapa.pk %}">{% csrf_token %}{% resumen_errores %}<button type="submit" class="w-full rounded-lg bg-cyan-700 px-4 py-3 text-sm font-semibold text-white hover:bg-cyan-800 sm:w-auto">Terminar y empezar {{ fila.siguiente.tipo_proceso.nombre|lower }}</button></form>
+                    <form method="post" data-loading-text="Guardando…" action="{% url 'trazabilidad:finalizar_etapa' partida.pk fila.etapa.pk %}">{% csrf_token %}<button type="submit" class="w-full rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 sm:w-auto">Solo terminar<span class="sr-only"> {{ fila.etapa.tipo_proceso.nombre }}</span></button></form>
+                </div>
                 {% elif fila.puede_finalizar %}
                 <form method="post" data-loading-text="Guardando…" action="{% url 'trazabilidad:finalizar_etapa' partida.pk fila.etapa.pk %}" class="mt-4">{% csrf_token %}{% resumen_errores %}<button type="submit" class="w-full rounded-lg bg-cyan-700 px-4 py-3 text-sm font-semibold text-white hover:bg-cyan-800 sm:w-auto">Finalizar etapa<span class="sr-only"> {{ fila.etapa.tipo_proceso.nombre }}</span></button></form>
                 {% endif %}

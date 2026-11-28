@@ -20,7 +20,7 @@ class ClasificacionRutaForm(forms.Form):
     tipo_producto = forms.ChoiceField(label="Tipo de producto", choices=canasta.TIPOS_PRODUCTO, initial="CRUDO IQF", required=False)
     presentacion = forms.ChoiceField(label="Presentación", choices=[("", "Según las operaciones"), *canasta.PRESENTACIONES], required=False)
     tipo_presentacion = forms.ChoiceField(label="Tipo de presentación", choices=[("", "Sin definir"), *canasta.TIPOS_PRESENTACION], required=False,
-        help_text="En una ruta nueva sale de sus pasos: Despielado, Desespinado y Desescamado.")
+        help_text="Cómo sale el producto: con o sin piel, espinas y escamas. No es un paso del proceso.")
     codigo_producto_sernapesca = forms.RegexField(label="Código del producto en Sernapesca", regex=r"\A\d{1,12}\Z",
         required=False, max_length=12, error_messages={"invalid": "Solo números, como aparece en la canasta de Sernapesca."})
 

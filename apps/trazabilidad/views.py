@@ -30,7 +30,7 @@ from .services import enviar_a_mantencion, iniciar_procesamiento, retirar_de_man
 from .forms import IniciarProcesamientoForm, RutaPartidaForm, TunelPartidaForm
 from .selectors import resumen_procesamiento
 from .services import (
-    asignar_ruta_proceso, enviar_a_tunel, finalizar_etapa_proceso,
+    asignar_ruta_proceso, enviar_a_tunel, finalizar_etapa_proceso, finalizar_y_seguir,
     iniciar_etapa_proceso, retirar_de_tunel,
 )
 from .forms import PesoPostprocesoForm, MermaProcesoForm
@@ -437,15 +437,18 @@ def gestionar_procesamiento(request, pk):
 def operar_etapa(request, pk, etapa_pk, accion):
     partida = get_object_or_404(PartidaProceso, pk=pk)
     etapa = get_object_or_404(EtapaRutaProceso, pk=etapa_pk)
-    servicio = iniciar_etapa_proceso if accion == "iniciar" else finalizar_etapa_proceso
+    servicio = {"iniciar": iniciar_etapa_proceso, "finalizar": finalizar_etapa_proceso,
+                "seguir": finalizar_y_seguir}[accion]
     try:
-        servicio(partida=partida, etapa=etapa, usuario=request.user)
+        resultado = servicio(partida=partida, etapa=etapa, usuario=request.user)
     except ValidationError as error:
         messages.error(request, " ".join(error.messages))
     else:
         actual = presentar_partida(partidas_con_situacion().get(pk=pk))
-        if accion == "finalizar" and resumen_procesamiento(actual)["ruta_completa"]:
+        if accion != "iniciar" and resumen_procesamiento(actual)["ruta_completa"]:
             messages.success(request, "Proceso terminado. Listo para el túnel.")
+        elif accion == "seguir" and resultado[1]:
+            messages.success(request, f"{etapa.tipo_proceso.nombre} terminado. Empezó {resultado[1].tipo_proceso.nombre.lower()}.")
         else:
             messages.success(request, "Etapa iniciada." if accion == "iniciar" else "Etapa finalizada.")
     return redirect("trazabilidad:gestionar_procesamiento", pk=pk)

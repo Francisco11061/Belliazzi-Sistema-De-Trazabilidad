@@ -516,12 +516,17 @@ class ProcesamientoTests(DatosProcesamiento, TestCase):
         self.assertContains(respuesta, "Iniciar etapa", count=1)
         self.empezar()
         respuesta = self.client.get(gestionar)
-        self.assertContains(respuesta, "Finalizar etapa", count=1)
+        self.assertContains(respuesta, "Terminar y empezar fileteo", count=1)
+        self.assertContains(respuesta, "Solo terminar", count=1)
         self.assertNotContains(respuesta, "Iniciar etapa")
         self.terminar()
-        for indice in (1, 2):
-            self.empezar(indice)
-            self.terminar(indice)
+        self.empezar(1)
+        self.terminar(1)
+        self.empezar(2)
+        respuesta = self.client.get(gestionar)
+        self.assertContains(respuesta, "Finalizar etapa", count=1)  # Último paso: no hay siguiente.
+        self.assertNotContains(respuesta, "Terminar y empezar")
+        self.terminar(2)
         self.assertContains(self.client.get(gestionar), "Enviar a túnel de congelado")
         self.enviar()
         respuesta = self.client.get(detalle)
@@ -532,6 +537,32 @@ class ProcesamientoTests(DatosProcesamiento, TestCase):
         self.assertContains(respuesta, "Falta el peso final")
         for accion in ("Sacar del túnel", "Continuar proceso", "Enviar a proceso", "Guardar en cámara"):
             self.assertNotContains(respuesta, accion)
+
+    def test_terminar_y_seguir_cierra_y_empieza_en_un_clic(self):
+        self.iniciar()
+        self.client.force_login(self.usuario)
+        gestionar = reverse("trazabilidad:gestionar_procesamiento", args=[self.partida.pk])
+        seguir = lambda i: reverse("trazabilidad:finalizar_y_seguir", args=[self.partida.pk, self.etapas[i].pk])
+        self.client.post(reverse("trazabilidad:iniciar_etapa", args=[self.partida.pk, self.etapas[0].pk]))
+        respuesta = self.client.post(seguir(0), follow=True)
+        self.assertContains(respuesta, "Descabezado terminado. Empezó fileteo.")
+        respuesta = self.client.post(seguir(1), follow=True)
+        self.assertContains(respuesta, "Fileteo terminado. Empezó emparrillado.")
+        eventos = {e.etapa_ruta_id: e for e in EventoProceso.objects.filter(partida=self.partida, etapa_ruta__isnull=False)}
+        self.assertEqual(len(eventos), 3)
+        # Cada paso termina y el siguiente empieza en el mismo clic, con la misma persona.
+        for anterior, siguiente in ((0, 1), (1, 2)):
+            fin, inicio = eventos[self.etapas[anterior].pk], eventos[self.etapas[siguiente].pk]
+            self.assertLess((inicio.fecha_hora_inicio - fin.fecha_hora_termino).total_seconds(), 1)
+            self.assertEqual((fin.finalizado_por, inicio.iniciado_por), (self.usuario, self.usuario))
+        self.assertIsNone(eventos[self.etapas[2].pk].fecha_hora_termino)
+        # En el último paso no hay siguiente: termina y queda listo para el túnel, sin abrir nada más.
+        respuesta = self.client.post(seguir(2), follow=True)
+        self.assertContains(respuesta, "Proceso terminado. Listo para el túnel.")
+        self.assertEqual(EventoProceso.objects.filter(partida=self.partida, etapa_ruta__isnull=False).count(), 3)
+        # Un paso que no está en curso no se puede "terminar y seguir".
+        respuesta = self.client.post(seguir(0), follow=True)
+        self.assertContains(respuesta, "No existe una etapa abierta para finalizar.")
 
     def test_filtros_congelacion_pesaje_sin_n_mas_uno(self):
         self.iniciar()

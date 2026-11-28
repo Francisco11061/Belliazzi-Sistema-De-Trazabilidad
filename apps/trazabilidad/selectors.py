@@ -246,11 +246,11 @@ def resumen_procesamiento(partida):
     anteriores_completas = True
     abierta = any(e.etapa_ruta_id and e.fecha_hora_termino is None for e in eventos)
     filas = []
-    for etapa in etapas:
+    for indice, etapa in enumerate(etapas):
         evento = por_etapa.get(etapa.pk)
         completa = evento is not None and evento.fecha_hora_termino is not None
         filas.append({
-            "etapa": etapa, "evento": evento,
+            "etapa": etapa, "evento": evento, "siguiente": etapas[indice + 1] if indice + 1 < len(etapas) else None,
             "estado": "COMPLETADA" if completa else "EN CURSO" if evento else "PENDIENTE",
             "puede_iniciar": partida.situacion == "EN_PROCESO" and anteriores_completas and not abierta and evento is None,
             "puede_finalizar": partida.situacion == "EN_PROCESO" and evento is not None and not completa,

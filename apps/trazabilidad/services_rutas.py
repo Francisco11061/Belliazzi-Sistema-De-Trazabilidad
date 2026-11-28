@@ -4,7 +4,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.usuarios.permisos import tiene_rol
-from .canasta import presentacion_sugerida, tipo_presentacion_sugerida
+from .canasta import presentacion_sugerida
 from .models import Especie, RutaProceso, EtapaRutaProceso, TipoProceso
 from .rutas import validar_etapas_ruta
 
@@ -43,14 +43,8 @@ def _clasificar(ruta, datos, etapas=None):
             setattr(ruta, campo, datos[campo])
         elif campo not in ("linea_elaboracion", "tipo_producto"):
             setattr(ruta, campo, "")
-    if etapas:
-        codigos = [e.tipo_proceso.codigo for e in etapas]
-        if not ruta.presentacion:
-            ruta.presentacion = presentacion_sugerida(codigos)
-        # Solo al crear: en rutas anteriores a Despielado/Desespinado/Desescamado, que no estén esos pasos
-        # no significa que no se hagan.
-        if not ruta.tipo_presentacion and ruta.pk is None:
-            ruta.tipo_presentacion = tipo_presentacion_sugerida(codigos, ruta.presentacion)
+    if etapas and not ruta.presentacion:
+        ruta.presentacion = presentacion_sugerida([e.tipo_proceso.codigo for e in etapas])
 
 
 @transaction.atomic
