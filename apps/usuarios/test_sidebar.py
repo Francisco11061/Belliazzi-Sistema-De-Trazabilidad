@@ -66,8 +66,8 @@ class SidebarTests(TestCase):
         template = Template('{% load navegacion %}{% menu_lateral %}')
         html = template.render(Context({'request': self.request(self.jefe, 'trazabilidad:editar_ruta')}))
         self.assertEqual(html.count('aria-current="page"'), 1)
-        self.assertEqual(html.count('<svg '), 11)
-        self.assertEqual(html.count('width="20" height="20"'), 11)
+        self.assertEqual(html.count('<svg '), 12)
+        self.assertEqual(html.count('width="20" height="20"'), 12)
         self.assertNotIn('sr-only"> productos', html)  # Sin pendientes no se muestra el número.
 
     def test_destinos_visibles_resuelven_y_permiten_get(self):

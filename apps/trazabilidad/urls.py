@@ -1,6 +1,6 @@
-from django.urls import path
+from django.urls import path, re_path
 
-from . import views_correcciones, views, views_rutas, views_consulta
+from . import views_configuracion, views_correcciones, views, views_rutas, views_consulta
 
 app_name = "trazabilidad"
 
@@ -14,6 +14,11 @@ urlpatterns = [
     path("rutas/<int:pk>/estado/", views_rutas.cambiar_estado_ruta, name="estado_ruta"),
     path("operaciones/", views_rutas.operaciones, name="operaciones"),
     path("operaciones/<int:pk>/", views_rutas.operaciones, name="editar_operacion"),
+    path("configuracion/", views_configuracion.configuracion, name="configuracion"),
+    re_path(r"^configuracion/(?P<catalogo>especies|camaras|presentaciones|bodegas)/nueva/$",
+            views_configuracion.editar_catalogo, name="nuevo_catalogo"),
+    re_path(r"^configuracion/(?P<catalogo>especies|camaras|presentaciones|bodegas)/(?P<pk>[0-9]+)/$",
+            views_configuracion.editar_catalogo, name="editar_catalogo"),
     path("partidas/<int:pk>/seleccionar-operaciones/", views_rutas.seleccionar_operaciones, name="seleccionar_operaciones"),
     path("partidas/<int:pk>/peso-postproceso/", views.registrar_peso_postproceso, name="registrar_peso_postproceso"),
     path("partidas/<int:pk>/merma/", views.registrar_merma_proceso, name="registrar_merma_proceso"),

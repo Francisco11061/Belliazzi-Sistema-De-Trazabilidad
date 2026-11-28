@@ -11,6 +11,7 @@ ENLACES = (
     ('reportes', 'Reportes', 'reportes:sernapesca', ('reportes:sernapesca', 'reportes:descargar_sernapesca'), 'jefe'),
     ('rutas', 'Rutas de procesamiento', 'trazabilidad:rutas', ('trazabilidad:rutas', 'trazabilidad:nueva_ruta', 'trazabilidad:editar_ruta', 'trazabilidad:duplicar_ruta', 'trazabilidad:estado_ruta', 'trazabilidad:operaciones', 'trazabilidad:editar_operacion'), 'gestion'),
     ('usuarios', 'Usuarios', 'usuarios:lista_usuarios', ('usuarios:lista_usuarios', 'usuarios:crear_usuario', 'usuarios:detalle_usuario', 'usuarios:editar_rol', 'usuarios:reset_contrasena', 'usuarios:desactivar_usuario', 'usuarios:reactivar_usuario'), 'jefe'),
+    ('configuracion', 'Configuración', 'trazabilidad:configuracion', ('trazabilidad:configuracion', 'trazabilidad:nuevo_catalogo', 'trazabilidad:editar_catalogo'), 'jefe'),
     ('recepciones', 'Recepciones', 'trazabilidad:lista_recepciones', ('trazabilidad:lista_recepciones', 'trazabilidad:nueva_recepcion', 'trazabilidad:detalle_recepcion', 'trazabilidad:corregir_recepcion'), 'gestion'),
     ('seguimiento', 'Seguimiento de proceso', 'trazabilidad:lista_partidas', ('trazabilidad:lista_partidas', 'trazabilidad:detalle_partida', 'trazabilidad:seleccionar_operaciones', 'trazabilidad:registrar_peso_postproceso', 'trazabilidad:registrar_merma_proceso', 'trazabilidad:gestionar_procesamiento', 'trazabilidad:iniciar_etapa', 'trazabilidad:finalizar_etapa', 'trazabilidad:enviar_partida_tunel', 'trazabilidad:retirar_partida_tunel', 'trazabilidad:enviar_partida_mantencion', 'trazabilidad:retirar_partida_mantencion', 'trazabilidad:procesar_partida'), 'personal'),
     ('lotes', 'Lotes de producción', 'producto_terminado:lista_lotes', ('producto_terminado:lista_lotes', 'producto_terminado:crear_lote', 'producto_terminado:detalle_lote', 'producto_terminado:agregar_producto_lote'), 'gestion'),
@@ -59,7 +60,7 @@ def menu_lateral(context):
     if permisos["personal"]:
         contadores.update(_contadores_planta(request, permisos["gestion"]))
     grupos = []
-    for titulo, enlaces in (("Control y administración", ENLACES[:5]), ("Flujo productivo", ENLACES[5:])):
+    for titulo, enlaces in (("Control y administración", ENLACES[:6]), ("Flujo productivo", ENLACES[6:])):
         visibles = [dict(clave=clave, nombre=nombre, destino=destino, activo=actual in paginas,
                          pendientes=contadores.get(clave, (0, ""))[0], pendientes_texto=contadores.get(clave, (0, ""))[1])
                     for clave, nombre, destino, paginas, permiso in enlaces if permisos[permiso]]

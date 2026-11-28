@@ -1,0 +1,13 @@
+{% extends 'base.html' %}{% load formularios %}
+{% block title %}{{ titulo }} | Pesquera Belliazzi{% endblock %}
+{% block page_title %}Configuración{% endblock %}
+{% block content %}
+<div class="min-w-0 max-w-3xl space-y-5">
+    <h1 class="text-2xl font-semibold">{{ titulo }}</h1>
+    <a href="{% url 'trazabilidad:configuracion' %}#{{ catalogo }}" class="inline-flex min-h-11 items-center text-cyan-700 underline">Volver a configuración</a>
+    <form method="post" data-loading-text="Guardando…" class="rounded-xl border border-slate-200 bg-white p-5">{% csrf_token %}{% resumen_errores %}
+        {% include 'trazabilidad/rutas/_campos.html' %}
+        <button class="mt-5 min-h-11 rounded-lg bg-cyan-700 px-5 py-3 font-semibold text-white">Guardar</button>
+    </form>
+</div>
+{% endblock %}

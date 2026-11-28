@@ -1,0 +1,42 @@
+{% extends 'base.html' %}{% load formato %}
+{% block title %}Configuración | Pesquera Belliazzi{% endblock %}
+{% block page_title %}Configuración{% endblock %}
+{% block content %}
+<div class="min-w-0 space-y-8">
+    <h1 class="text-2xl font-semibold md:text-3xl">Configuración</h1>
+
+    {% with clases_tabla="w-full min-w-[36rem] text-left text-sm [&_th]:px-4 [&_th]:py-3 [&_th]:font-medium [&_th]:text-slate-600 [&_td]:px-4 [&_td]:py-3 [&_tbody_tr]:border-t [&_tbody_tr]:border-slate-100" %}
+    <section id="especies" class="scroll-mt-24 rounded-2xl border border-slate-200 bg-white">
+        <header class="flex flex-wrap items-center justify-between gap-3 p-5"><h2 class="text-lg font-semibold">Especies</h2><a href="{% url 'trazabilidad:nuevo_catalogo' 'especies' %}" class="inline-flex min-h-11 items-center rounded-lg bg-cyan-700 px-4 text-sm font-semibold text-white hover:bg-cyan-800">Agregar especie</a></header>
+        <div class="overflow-x-auto"><table class="{{ clases_tabla }}"><thead><tr><th>Especie</th><th>Código de lote</th><th>Código Sernapesca</th><th>Estado</th><th><span class="sr-only">Acciones</span></th></tr></thead><tbody>
+        {% for especie in especies %}<tr><td class="font-medium"><a href="{% url 'trazabilidad:editar_catalogo' 'especies' especie.pk %}" class="hover:text-cyan-700 hover:underline">{{ especie.nombre }}</a></td><td>{{ especie.codigo_lote|default:'—' }}</td><td>{% if especie.codigo_sernapesca %}{{ especie.codigo_sernapesca }}{% else %}<span class="font-medium text-amber-700">Falta</span>{% endif %}</td><td>{% if especie.activo %}<span class="font-medium text-green-700">Activa</span>{% else %}<span class="text-slate-500">Inactiva</span>{% endif %}</td><td class="whitespace-nowrap text-right"><a href="{% url 'trazabilidad:editar_catalogo' 'especies' especie.pk %}" class="inline-flex min-h-11 items-center text-cyan-700 underline">Editar</a></td></tr>
+        {% empty %}<tr><td colspan="5" class="text-slate-600">Sin especies.</td></tr>{% endfor %}
+        </tbody></table></div>
+    </section>
+
+    <section id="camaras" class="scroll-mt-24 rounded-2xl border border-slate-200 bg-white">
+        <header class="flex flex-wrap items-center justify-between gap-3 p-5"><h2 class="text-lg font-semibold">Cámaras y túneles</h2><div class="flex flex-wrap items-center gap-3"><a href="{% url 'reportes:umbrales' %}" class="inline-flex min-h-11 items-center text-sm text-cyan-700 underline">Cambiar tiempos recomendados</a><a href="{% url 'trazabilidad:nuevo_catalogo' 'camaras' %}" class="inline-flex min-h-11 items-center rounded-lg bg-cyan-700 px-4 text-sm font-semibold text-white hover:bg-cyan-800">Agregar cámara o túnel</a></div></header>
+        <div class="overflow-x-auto"><table class="{{ clases_tabla }}"><thead><tr><th>Nombre</th><th>Tipo</th><th>Bodega Sernapesca</th><th>Tiempo recomendado</th><th>Estado</th><th><span class="sr-only">Acciones</span></th></tr></thead><tbody>
+        {% for camara in camaras %}<tr><td class="font-medium"><a href="{% url 'trazabilidad:editar_catalogo' 'camaras' camara.pk %}" class="hover:text-cyan-700 hover:underline">{{ camara.nombre }}</a></td><td>{{ camara.get_tipo_display }}</td><td>{% if camara.bodega_sernapesca %}{{ camara.bodega_sernapesca.nombre }}{% elif bodega_defecto %}<span class="text-slate-600">{{ bodega_defecto.nombre }} (por defecto)</span>{% else %}<span class="font-medium text-amber-700">Falta</span>{% endif %}</td><td>{% if camara.umbral_alerta_horas %}{{ camara.umbral_alerta_horas|horas_legibles }}{% else %}<span class="text-slate-600">Sin definir</span>{% endif %}</td><td>{% if camara.activo %}<span class="font-medium text-green-700">Activa</span>{% else %}<span class="text-slate-500">Inactiva</span>{% endif %}</td><td class="whitespace-nowrap text-right"><a href="{% url 'trazabilidad:editar_catalogo' 'camaras' camara.pk %}" class="inline-flex min-h-11 items-center text-cyan-700 underline">Editar</a></td></tr>
+        {% empty %}<tr><td colspan="6" class="text-slate-600">Sin cámaras ni túneles.</td></tr>{% endfor %}
+        </tbody></table></div>
+    </section>
+
+    <section id="presentaciones" class="scroll-mt-24 rounded-2xl border border-slate-200 bg-white">
+        <header class="flex flex-wrap items-center justify-between gap-3 p-5"><h2 class="text-lg font-semibold">Presentaciones de bolsa</h2><a href="{% url 'trazabilidad:nuevo_catalogo' 'presentaciones' %}" class="inline-flex min-h-11 items-center rounded-lg bg-cyan-700 px-4 text-sm font-semibold text-white hover:bg-cyan-800">Agregar presentación</a></header>
+        <div class="overflow-x-auto"><table class="{{ clases_tabla }}"><thead><tr><th>Nombre</th><th>Peso nominal</th><th>Estado</th><th><span class="sr-only">Acciones</span></th></tr></thead><tbody>
+        {% for presentacion in presentaciones %}<tr><td class="font-medium"><a href="{% url 'trazabilidad:editar_catalogo' 'presentaciones' presentacion.pk %}" class="hover:text-cyan-700 hover:underline">{{ presentacion.nombre }}</a></td><td>{{ presentacion.peso_nominal_kg|num }} kg</td><td>{% if presentacion.activo %}<span class="font-medium text-green-700">Activa</span>{% else %}<span class="text-slate-500">Inactiva</span>{% endif %}</td><td class="whitespace-nowrap text-right"><a href="{% url 'trazabilidad:editar_catalogo' 'presentaciones' presentacion.pk %}" class="inline-flex min-h-11 items-center text-cyan-700 underline">Editar</a></td></tr>
+        {% empty %}<tr><td colspan="4" class="text-slate-600">Sin presentaciones.</td></tr>{% endfor %}
+        </tbody></table></div>
+    </section>
+
+    <section id="bodegas" class="scroll-mt-24 rounded-2xl border border-slate-200 bg-white">
+        <header class="flex flex-wrap items-center justify-between gap-3 p-5"><h2 class="text-lg font-semibold">Bodegas Sernapesca</h2><a href="{% url 'trazabilidad:nuevo_catalogo' 'bodegas' %}" class="inline-flex min-h-11 items-center rounded-lg bg-cyan-700 px-4 text-sm font-semibold text-white hover:bg-cyan-800">Agregar bodega</a></header>
+        <div class="overflow-x-auto"><table class="{{ clases_tabla }}"><thead><tr><th>Nombre</th><th>Por defecto</th><th>Cámaras activas</th><th>Estado</th><th><span class="sr-only">Acciones</span></th></tr></thead><tbody>
+        {% for bodega in bodegas %}<tr><td class="font-medium"><a href="{% url 'trazabilidad:editar_catalogo' 'bodegas' bodega.pk %}" class="hover:text-cyan-700 hover:underline">{{ bodega.nombre }}</a></td><td>{{ bodega.por_defecto|yesno:'Sí,—' }}</td><td>{{ bodega.camaras }}</td><td>{% if bodega.activo %}<span class="font-medium text-green-700">Activa</span>{% else %}<span class="text-slate-500">Inactiva</span>{% endif %}</td><td class="whitespace-nowrap text-right"><a href="{% url 'trazabilidad:editar_catalogo' 'bodegas' bodega.pk %}" class="inline-flex min-h-11 items-center text-cyan-700 underline">Editar</a></td></tr>
+        {% empty %}<tr><td colspan="5" class="text-slate-600">Sin bodegas.</td></tr>{% endfor %}
+        </tbody></table></div>
+    </section>
+    {% endwith %}
+</div>
+{% endblock %}

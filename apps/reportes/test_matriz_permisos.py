@@ -2,6 +2,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from apps.inventario.models import Despacho
 from apps.usuarios.models import Rol, Usuario
+from apps.trazabilidad.models import UnidadFrio
 from apps.trazabilidad.test_qr_cajas import DatosQR
 
 
@@ -45,6 +46,11 @@ class MatrizPermisosTests(DatosQR, TestCase):
         grupo("trazabilidad", ("JEFE",), [("corregir_recepcion", [recepcion], "get"),
             ("corregir_registro", ["despacho", self.despacho.pk], "get")])
         grupo("reportes", ("JEFE",), [(n, [], "get") for n in ("dashboard", "umbrales", "sernapesca", "descargar_sernapesca")])
+        grupo("trazabilidad", ("JEFE",), [("configuracion", [], "get"),
+            *[("nuevo_catalogo", [c], "get") for c in ("especies", "camaras", "presentaciones", "bodegas")],
+            ("editar_catalogo", ["especies", self.especie.pk], "get"),
+            ("editar_catalogo", ["camaras", UnidadFrio.objects.get_or_create(
+                nombre="Cámara matriz", defaults={"tipo": "ALMACENAMIENTO"})[0].pk], "get")])
         grupo("usuarios", ("JEFE",), [("lista_usuarios", [], "get"), ("crear_usuario", [], "get"),
             *[(n, [self.cuenta.pk], "get") for n in ("detalle_usuario", "editar_rol", "reset_contrasena")],
             *[(n, [self.cuenta.pk], "post") for n in ("desactivar_usuario", "reactivar_usuario")]])

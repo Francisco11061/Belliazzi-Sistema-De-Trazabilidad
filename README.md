@@ -57,6 +57,14 @@ el Admin estándar: esos cambios usan su propio `LogEntry` y **no** aplican las
 reglas operativas del último JEFE ni generan `EventoUsuario`. Para gestión normal,
 usar `/usuarios/`. El técnico puede crear allí el primer JEFE sin cambiar su cuenta.
 
+Los catálogos de la planta los mantiene el JEFE en `/trazabilidad/configuracion/`:
+especies (código de lote y código del recurso en Sernapesca), cámaras y túneles
+(tipo y bodega Sernapesca), presentaciones de bolsa y bodegas Sernapesca. Nada se
+borra: se desactiva. Lo que ya quedó en registros no se cambia: el código de lote
+de una especie con lotes, el tipo de una cámara que tuvo producto, ni el nombre y
+peso de una bolsa usada en cajas. Una cámara con producto no se desactiva y
+siempre hay una bodega por defecto.
+
 Validación del módulo: `uv run python manage.py test apps.usuarios`. La suite
 incluye permisos, contraseña temporal, sesiones, auditoría, conservación de
 recepciones históricas y concurrencia sobre MySQL.
