@@ -33,7 +33,7 @@ def inventario(request):
         cajas = cajas.none()
     resumen = resumen_inventario(cajas)
     for fila in resumen["por_lote"]:
-        fila["codigo_visible"] = presentar_codigo_lote(fila["lote_produccion__codigo_lote"])
+        fila["codigo_visible"] = presentar_codigo_lote(fila["lote_produccion__codigo_lote"], fila["lote_produccion__formato_codigo"])
     estado_actual = request.GET.get("estado", "")
     if "estado" not in request.GET:
         estado_actual = "PENDIENTE" if resumen["pendientes"] else "ALMACENADA"

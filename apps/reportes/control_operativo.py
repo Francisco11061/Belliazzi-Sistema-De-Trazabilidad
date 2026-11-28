@@ -72,14 +72,14 @@ def control_operativo(*, cajas, inventario, periodo, ahora, especie, frio):
         vencidos=Count("lote_produccion_id", distinct=True, filter=Q(lote_produccion__fecha_vencimiento__lt=hoy)),
         proximos=Count("lote_produccion_id", distinct=True, filter=Q(lote_produccion__fecha_vencimiento__range=(hoy, limite))),
         sin_fecha=Count("lote_produccion_id", distinct=True, filter=Q(lote_produccion__fecha_vencimiento__isnull=True)))
-    vencimientos = list(stock.order_by().values("lote_produccion_id", "lote_produccion__codigo_lote",
+    vencimientos = list(stock.order_by().values("lote_produccion_id", "lote_produccion__codigo_lote", "lote_produccion__formato_codigo",
         "lote_produccion__especie__nombre", "lote_produccion__fecha_vencimiento").annotate(**totales_stock()).filter(
             Q(lote_produccion__fecha_vencimiento__lte=limite) | Q(lote_produccion__fecha_vencimiento__isnull=True)).order_by(
                 Case(When(lote_produccion__fecha_vencimiento__isnull=True, then=Value(1)), default=Value(0), output_field=IntegerField()),
                 "lote_produccion__fecha_vencimiento", "lote_produccion_id")[:8])
     for fila in vencimientos:
         fecha = fila["lote_produccion__fecha_vencimiento"]
-        fila["codigo_visible"] = presentar_codigo_lote(fila["lote_produccion__codigo_lote"])
+        fila["codigo_visible"] = presentar_codigo_lote(fila["lote_produccion__codigo_lote"], fila["lote_produccion__formato_codigo"])
         fila["grupo"] = "sin_fecha" if fecha is None else "vencidos" if fecha < hoy else "proximos"
         fila["etiqueta"] = dict(vencidos="Vencido", proximos="Próximo a vencer", sin_fecha="Sin fecha documentada")[fila["grupo"]]
         fila["url"] = enlace("inventario:lista", estado="ALMACENADA", lote=fila["lote_produccion_id"], especie=especie_id)

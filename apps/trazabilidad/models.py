@@ -282,10 +282,17 @@ class RutaProceso(models.Model):
     codigo_producto_sernapesca = models.CharField(
         "Código del producto en Sernapesca", max_length=12, blank=True,
         validators=[RegexValidator(r"\A\d{1,12}\Z", "Solo números, como aparece en la canasta de Sernapesca.")])
+    # Dos dígitos que identifican la ruta dentro de su especie; van en el código de lote. Se asignan solos.
+    codigo_lote = models.CharField("Código de ruta", max_length=2, blank=True, editable=False,
+                                   validators=[RegexValidator(r"\A[0-9]{2}\Z")])
 
     class Meta:
         ordering = ["especie__nombre", "nombre"]
-        constraints = [models.UniqueConstraint(fields=["especie", "nombre"], name="ruta_nombre_unico_por_especie")]
+        constraints = [
+            models.UniqueConstraint(fields=["especie", "nombre"], name="ruta_nombre_unico_por_especie"),
+            models.UniqueConstraint(fields=["especie", "codigo_lote"], condition=~models.Q(codigo_lote=""),
+                                    name="ruta_codigo_lote_unico_por_especie"),
+        ]
 
     def __str__(self):
         return f"{self.especie} / {self.nombre}"
@@ -303,6 +310,17 @@ class RutaProceso(models.Model):
                 for campo in ("especie_id", "nombre", "descripcion")
             ):
                 raise ValidationError("Una ruta utilizada conserva su especie, nombre y descripción. Cree otra ruta.")
+            if original.especie_id != self.especie_id:
+                self.codigo_lote = ""  # Toma el siguiente código libre de la nueva especie.
+        if not self.codigo_lote and self.especie_id:
+            usados = set(RutaProceso.objects.filter(especie_id=self.especie_id).exclude(pk=self.pk)
+                         .values_list("codigo_lote", flat=True))
+            libre = next((f"{n:02d}" for n in range(1, 100) if f"{n:02d}" not in usados), None)
+            if libre is None:
+                raise ValidationError("La especie ya tiene 99 rutas: no quedan códigos de ruta libres.")
+            self.codigo_lote = libre
+            if kwargs.get("update_fields") is not None:
+                kwargs["update_fields"] = {*kwargs["update_fields"], "codigo_lote"}
         super().save(*args, **kwargs)
 
 
@@ -498,7 +516,11 @@ class MermaProceso(models.Model):
 
 
 class LoteProduccion(models.Model):
+    FORMATO_ANTIGUO, FORMATO_ACTUAL = 1, 2
     codigo_lote = models.CharField(max_length=80, unique=True)
+    # 1: folio (5) + especie (2) + correlativo (2) + fecha. 2: folio (3) + especie (2) + ruta (2) + correlativo (2) + fecha.
+    # Los lotes no cambian de código: sus etiquetas ya están impresas.
+    formato_codigo = models.PositiveSmallIntegerField(default=FORMATO_ACTUAL, editable=False)
     # Los lotes anteriores a este flujo pueden no tener una ruta documentada.
     ruta_proceso = models.ForeignKey(
         RutaProceso, null=True, blank=True, on_delete=models.PROTECT,
@@ -553,7 +575,7 @@ class LoteProduccion(models.Model):
     @property
     def codigo_visible(self):
         from .lotes import presentar_codigo_lote
-        return presentar_codigo_lote(self.codigo_lote)
+        return presentar_codigo_lote(self.codigo_lote, self.formato_codigo)
 
 
 class ConsumoLote(models.Model):

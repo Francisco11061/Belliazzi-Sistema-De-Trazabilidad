@@ -79,3 +79,15 @@ class ClasificacionRutaTests(DatosGestionRutas, TestCase):
         respuesta = self.client.get(url)
         self.assertNotContains(respuesta, "Completar datos para Sernapesca")
         self.assertContains(respuesta, "Congelado · Crudo IQF · Filete · sin piel, sin espinas · código 37774")
+
+    def test_codigo_de_ruta_se_asigna_por_especie(self):
+        self.assertEqual(self.ruta.codigo_lote, "01")
+        segunda = self.nueva(nombre="Segunda")
+        otra = self.nueva(nombre="Otra especie", especie=self.otra_especie)
+        self.assertEqual((segunda.codigo_lote, otra.codigo_lote), ("02", "01"))
+        # Si una ruta sin uso cambia de especie, toma el siguiente libre de la nueva.
+        cambiada = self.nueva(ruta=segunda, nombre="Segunda", especie=self.otra_especie,
+                              operaciones=[self.tipos["DESCABEZADO"].pk])
+        self.assertEqual(cambiada.codigo_lote, "02")
+        self.assertEqual(self.nueva(nombre="Tercera").codigo_lote, "02")
+        self.assertContains(self.client.get(reverse("trazabilidad:rutas")), "Ruta 01")

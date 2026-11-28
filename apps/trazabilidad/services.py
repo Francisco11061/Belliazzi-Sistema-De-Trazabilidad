@@ -574,13 +574,16 @@ def crear_lote_produccion(*, partida, cantidad_kg, fecha_elaboracion,
         observaciones=_normalizar_texto(observaciones, "observaciones"), registrado_por=usuario,
     )
     lote.full_clean(exclude=["codigo_lote"])
-    prefijo = segmento_folio(actual.detalle_recepcion.origen_sernapesca.folio_origen) + especie.codigo_lote
+    # Folio (3) + especie (2) + ruta (2); sin ruta documentada, «00». El correlativo y la fecha van después.
+    ruta = actual.ruta_proceso
+    prefijo = (segmento_folio(actual.detalle_recepcion.origen_sernapesca.folio_origen) + especie.codigo_lote
+               + (ruta.codigo_lote if ruta and ruta.codigo_lote else "00"))
     fecha = f"{lote.fecha_elaboracion.day:02d}{lote.fecha_elaboracion.month:02d}{lote.fecha_elaboracion.year:04d}"
     codigos = LoteProduccion.objects.filter(codigo_lote__startswith=prefijo, codigo_lote__endswith=fecha).values_list("codigo_lote", flat=True)
     usados = {int(c[7:9]) for c in codigos if re.fullmatch(r"[0-9]{17}", c)}
     siguiente = next((n for n in range(1, 100) if n not in usados), None)
     if siguiente is None:
-        raise ValidationError("No hay más correlativos disponibles para esta especie, origen y fecha de elaboración.")
+        raise ValidationError("No hay más correlativos disponibles para esta especie, ruta, origen y fecha de elaboración.")
     lote.codigo_lote = f"{prefijo}{siguiente:02d}{fecha}"
     lote.full_clean()
     try:

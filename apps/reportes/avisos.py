@@ -45,7 +45,7 @@ def _vencimientos(jefe):
     filas = list(cajas_con_inventario().filter(
         estado_inventario="ALMACENADA", lote_produccion__fecha_vencimiento__lte=hoy + timedelta(days=ventana),
     ).order_by().values(
-        "lote_produccion_id", "lote_produccion__codigo_lote", "lote_produccion__especie__nombre",
+        "lote_produccion_id", "lote_produccion__codigo_lote", "lote_produccion__formato_codigo", "lote_produccion__especie__nombre",
         "lote_produccion__fecha_vencimiento",
     ).annotate(**totales_stock()).order_by("lote_produccion__fecha_vencimiento", "lote_produccion_id"))
     avisos = []
@@ -57,7 +57,7 @@ def _vencimientos(jefe):
         url = reverse("inventario:lista") + f"?estado=ALMACENADA&lote={fila['lote_produccion_id']}"
         avisos.append(_aviso(URGENTE if fecha < hoy else ATENCION,
                              f"{fila['lote_produccion__especie__nombre']}: {cuando}", url,
-                             f"Lote {presentar_codigo_lote(fila['lote_produccion__codigo_lote'])} · {cajas}"))
+                             f"Lote {presentar_codigo_lote(fila['lote_produccion__codigo_lote'], fila['lote_produccion__formato_codigo'])} · {cajas}"))
     urgentes = sum(1 for f in filas if f["lote_produccion__fecha_vencimiento"] < hoy)
     resto = reverse("reportes:dashboard") + "#vencimientos" if jefe else reverse("inventario:lista") + "?estado=ALMACENADA"
     return _con_resto(avisos, len(filas), resto), urgentes
