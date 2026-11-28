@@ -76,8 +76,14 @@ class ClasificacionRutaTests(DatosGestionRutas, TestCase):
         self.assertEqual(self.client.post(reverse("trazabilidad:nueva_ruta"), datos).status_code, 302)
         ruta = RutaProceso.objects.get(nombre="Con datos")
         self.assertEqual((ruta.tipo_presentacion, ruta.codigo_producto_sernapesca), ("SIN PIEL / SIN ESPINAS", "37774"))
+        # La copia conserva la línea y la presentación; tipo y código se vuelven a definir.
         copia = self.client.get(reverse("trazabilidad:duplicar_ruta", args=[ruta.pk]))
-        self.assertContains(copia, 'value="37774"')
+        self.assertContains(copia, '<option value="FILETE" selected>')
+        self.assertNotContains(copia, 'value="37774"')
+        self.assertContains(copia, '<option value="" selected>Según las operaciones</option>', count=1, html=False)
+        edicion = self.client.get(reverse("trazabilidad:editar_ruta", args=[ruta.pk])).content.decode()
+        tipo = edicion[edicion.index('name="tipo_presentacion"'):]
+        self.assertNotIn("Según las operaciones", tipo[:tipo.index("</select>")])
         datos.update(nombre="Codigo malo", codigo_producto_sernapesca="37-774", **{"etapas-0-tipo_proceso": self.tipos["DESCABEZADO"].pk})
         self.assertContains(self.client.post(reverse("trazabilidad:nueva_ruta"), datos), "Solo números")
         self.assertFalse(RutaProceso.objects.filter(nombre="Codigo malo").exists())

@@ -6,6 +6,7 @@ from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_http_methods, require_POST
 from apps.usuarios.permisos import jefe_o_encargada_requerido
+from . import canasta
 from .models import Especie, RutaProceso, TipoProceso
 from .forms_rutas import ClasificacionRutaForm, RutaGestionForm, OperacionGestionForm, SecuenciaFormSet, SeleccionOperacionesForm
 from .services_rutas import (CAMPOS_CLASIFICACION, clasificar_ruta, guardar_ruta, guardar_operacion, estado_ruta,
@@ -44,8 +45,17 @@ def editar_ruta(request, pk=None, duplicar=False):
     etapas = list(ruta.etapas.values("tipo_proceso", "orden")) if ruta else []
     secuencia = SecuenciaFormSet(request.POST if request.method == "POST" else None, prefix="etapas",
         initial=[{"tipo_proceso": e["tipo_proceso"], "ORDER": e["orden"]} for e in etapas])
+    inicial_clasificacion = {c: getattr(ruta, c) for c in CAMPOS_CLASIFICACION} if ruta else {}
+    if duplicar:
+        # La copia suele llevar otros pasos (p. ej. Despielado): su tipo y código salen de nuevo.
+        inicial_clasificacion.update(tipo_presentacion="", codigo_producto_sernapesca="")
     clasificacion = ClasificacionRutaForm(request.POST if request.method == "POST" else None,
-        initial={c: getattr(ruta, c) for c in CAMPOS_CLASIFICACION} if ruta else None)
+        initial=inicial_clasificacion)
+    if ruta and not duplicar:
+        # Al editar no se recalcula desde los pasos: vacío es «sin definir».
+        clasificacion.fields["tipo_presentacion"].help_text = ""
+    else:
+        clasificacion.fields["tipo_presentacion"].choices = [("", "Según las operaciones"), *canasta.TIPOS_PRESENTACION]
     if request.method == "POST" and bloqueada:
         # Con historial solo se completa cómo se declara el producto; el proceso no cambia.
         if clasificacion.is_valid():
