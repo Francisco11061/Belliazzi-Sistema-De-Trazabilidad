@@ -98,9 +98,9 @@ class MatrizPermisosTests(DatosQR, TestCase):
             self.assertEqual(self.client.post(reverse('usuarios:logout')).status_code, 302)
 
     def test_nombres_visibles_en_encabezado_y_formulario(self):
-        for usuario, nombre in ((self.usuario,'Operario'), (self.encargada,'Encargada de registro'), (self.jefe,'Jefe / Administrador')):
+        for usuario, nombre in ((self.usuario,'Operario'), (self.encargada,'Encargado de registro'), (self.jefe,'Jefe / Administrador')):
             self.client.force_login(usuario)
             self.assertContains(self.client.get(reverse('usuarios:inicio'), follow=True), nombre)
         respuesta = self.client.get(reverse('usuarios:crear_usuario'))
-        for nombre in ('Operario', 'Encargada de registro', 'Jefe / Administrador'):
+        for nombre in ('Operario', 'Encargado de registro', 'Jefe / Administrador'):
             self.assertContains(respuesta,nombre)
