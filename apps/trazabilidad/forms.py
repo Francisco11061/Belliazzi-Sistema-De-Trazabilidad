@@ -311,7 +311,9 @@ class EnviarMantencionForm(CantidadPartidaForm):
 
 class RutaHabitualChoice(forms.ModelChoiceField):
     def label_from_instance(self, obj):
-        return obj.nombre + " — " + " → ".join(e.tipo_proceso.nombre for e in obj.etapas.all())
+        pasos = " → ".join(e.tipo_proceso.nombre for e in obj.etapas.all())
+        partes = [obj.nombre, pasos, obj.get_tipo_presentacion_display(), obj.codigo_producto_sernapesca]
+        return " — ".join(parte for parte in partes if parte)
 
 
 class SeleccionRutaMixin:

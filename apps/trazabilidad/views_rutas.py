@@ -119,7 +119,7 @@ def seleccionar_operaciones(request, pk):
     if consultado:
         ids = secuencia.operaciones()
         coincidencias = rutas_equivalentes(especie, ids)
-        form.fields["ruta"].queryset = RutaProceso.objects.filter(pk__in=[r.pk for r in coincidencias])
+        form.fields["ruta"].queryset = RutaProceso.objects.filter(pk__in=[r.pk for r in coincidencias]).prefetch_related("etapas__tipo_proceso")
     crear = consultado and not coincidencias
     if not coincidencias:
         del form.fields["ruta"]  # Sin rutas que calcen, el selector queda vacío y no sirve.

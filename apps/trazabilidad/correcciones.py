@@ -313,8 +313,8 @@ def corregir_caja(*, caja, usuario, peso_neto_kg, motivo):
     if peso_neto_kg <= 0 or peso_neto_kg > PESO_MAXIMO_CAJA_KG:
         raise ValidationError({"peso_neto_kg": f"El peso neto debe ser mayor que cero y no superar {formatear_kg(PESO_MAXIMO_CAJA_KG)}."})
     lote = lotes_con_empaque().get(pk=caja.lote_produccion_id)
-    if lote.disponible_empacar is not None:
-        disponible = lote.disponible_empacar + (caja.peso_neto_kg or Decimal("0.00"))
-        if peso_neto_kg > disponible:
-            raise ValidationError({"peso_neto_kg": f"Supera lo disponible del lote para esta caja ({formatear_kg(disponible)})."})
+    otras_cajas_kg = lote.peso_real_documentado - (caja.peso_neto_kg or Decimal("0"))
+    disponible = lote.total_asignado - otras_cajas_kg
+    if peso_neto_kg > disponible:
+        raise ValidationError({"peso_neto_kg": f"Supera lo disponible del lote para esta caja ({formatear_kg(disponible)})."})
     return _aplicar(caja, usuario, {"peso_neto_kg": peso_neto_kg}, motivo)

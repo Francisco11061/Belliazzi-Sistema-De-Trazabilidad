@@ -1,10 +1,10 @@
 from django.conf import settings
 from django.db import models
 
-from apps.trazabilidad.models import Caja, UnidadFrio
+from apps.trazabilidad.models import Caja, EstanciaConBodega, UnidadFrio
 
 
-class EstanciaCaja(models.Model):
+class EstanciaCaja(EstanciaConBodega):
     caja = models.ForeignKey(
         Caja,
         on_delete=models.PROTECT,

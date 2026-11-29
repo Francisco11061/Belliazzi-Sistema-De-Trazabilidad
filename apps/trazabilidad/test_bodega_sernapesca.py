@@ -47,7 +47,7 @@ class BodegaSernapescaBase(TestCase):
         detalle = DetalleRecepcion.objects.prefetch_related(
             "partidas", "partidas__estancias_frio__unidad_frio__bodega_sernapesca",
         ).get(recepcion=recepcion)
-        return bodega_de_detalle(detalle, bodega_por_defecto())
+        return bodega_de_detalle(detalle)
 
 
 class BodegaModeloTests(BodegaSernapescaBase):
@@ -72,12 +72,12 @@ class BodegaModeloTests(BodegaSernapescaBase):
 class BodegaCalculoTests(BodegaSernapescaBase):
     def test_sin_bodegas_queda_vacia(self):
         resultado = self.calcular(self.registrar())
-        self.assertEqual((resultado.bodega, resultado.motivo), (None, "Sin bodega configurada"))
+        self.assertEqual((resultado.nombre, resultado.motivo), ("", "Sin bodega configurada"))
 
     def test_sin_mantencion_usa_la_bodega_por_defecto(self):
         defecto = BodegaSernapesca.objects.create(nombre="Bodega planta", por_defecto=True)
         resultado = self.calcular(self.registrar())
-        self.assertEqual((resultado.bodega, resultado.motivo), (defecto, "Bodega por defecto"))
+        self.assertEqual((resultado.nombre, resultado.motivo), (defecto.nombre, "Bodega por defecto"))
 
     def test_usa_la_bodega_de_la_camara_de_mantencion(self):
         BodegaSernapesca.objects.create(nombre="Bodega planta", por_defecto=True)
@@ -86,19 +86,19 @@ class BodegaCalculoTests(BodegaSernapescaBase):
         recepcion = self.registrar()
         self.esperar_en_mantencion(recepcion)
         resultado = self.calcular(recepcion)
-        self.assertEqual(resultado.bodega, camara)
+        self.assertEqual(resultado.nombre, camara.nombre)
         self.assertEqual(resultado.motivo, "Según la cámara Mantención bodega")
 
     def test_camara_sin_bodega_asignada_usa_la_por_defecto(self):
         defecto = BodegaSernapesca.objects.create(nombre="Bodega planta", por_defecto=True)
         recepcion = self.registrar()
         self.esperar_en_mantencion(recepcion)
-        self.assertEqual(self.calcular(recepcion).bodega, defecto)
+        self.assertEqual(self.calcular(recepcion).nombre, defecto.nombre)
 
     def test_por_defecto_inactiva_no_se_usa(self):
         defecto = BodegaSernapesca.objects.create(nombre="Bodega planta", por_defecto=True)
         BodegaSernapesca.objects.filter(pk=defecto.pk).update(por_defecto=False, activo=False)
-        self.assertIsNone(self.calcular(self.registrar()).bodega)
+        self.assertEqual(self.calcular(self.registrar()).nombre, "")
 
 
 class BodegaVistaYReporteTests(BodegaSernapescaBase):
@@ -122,6 +122,15 @@ class BodegaVistaYReporteTests(BodegaSernapescaBase):
         self.assertEqual(fila["toneladas_aceptadas"], Decimal("0.487"))
         self.assertEqual(fila["porcentaje_diferencia"], Decimal("-2.5"))
         self.assertEqual(fila["bodega"], "Bodega cámara 1")
+
+    def test_recepcion_conserva_bodega_y_recurso_originales(self):
+        anterior = BodegaSernapesca.objects.create(nombre="Primera", por_defecto=True)
+        self.registrar()
+        BodegaSernapesca.objects.filter(pk=anterior.pk).update(por_defecto=False, nombre="Renombrada")
+        BodegaSernapesca.objects.create(nombre="Nueva", por_defecto=True)
+        Especie.objects.filter(pk=self.merluza.pk).update(codigo_sernapesca="NUEVO")
+        fila = obtener_abastecimiento_reporte(None, timezone.localdate())[0]
+        self.assertEqual((fila["bodega"], fila["codigo_recurso"]), ("Primera", "MER-01"))
 
     def test_sin_bodega_ni_codigo_quedan_vacios(self):
         Especie.objects.filter(pk=self.merluza.pk).update(codigo_sernapesca="")

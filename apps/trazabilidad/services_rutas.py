@@ -47,6 +47,15 @@ def _clasificar(ruta, datos, etapas=None):
         ruta.presentacion = presentacion_sugerida([e.tipo_proceso.codigo for e in etapas])
 
 
+def validar_variante_activa(ruta, operaciones):
+    if not ruta.activo:
+        return
+    variantes = rutas_equivalentes(ruta.especie, operaciones, excluir=ruta.pk)
+    for otra in variantes:
+        if all(getattr(otra, campo) == getattr(ruta, campo) for campo in CAMPOS_CLASIFICACION):
+            raise ValidationError("Ya existe una ruta activa con esta especie, secuencia y presentación de producto.")
+
+
 @transaction.atomic
 def guardar_ruta(*, usuario, especie, nombre, descripcion, activo, predeterminada, operaciones, ruta=None, clasificacion=None):
     exigir_gestion(usuario)
@@ -59,8 +68,6 @@ def guardar_ruta(*, usuario, especie, nombre, descripcion, activo, predeterminad
         if ruta.tiene_historial():
             raise ValidationError("Esta ruta ya fue utilizada. Duplícala para cambiar su configuración.")
     etapas = secuencia_validada(operaciones, bloquear=True)
-    if activo and rutas_equivalentes(especie, operaciones, excluir=ruta.pk if ruta else None):
-        raise ValidationError("Ya existe una ruta activa con esta especie y secuencia. Utiliza esa ruta o desactívala antes de reemplazarla.")
     if predeterminada and not activo:
         raise ValidationError("Una ruta predeterminada debe estar activa.")
     if not ruta and RutaProceso.objects.filter(especie=especie, nombre__iexact=nombre.strip()).exists():
@@ -71,6 +78,7 @@ def guardar_ruta(*, usuario, especie, nombre, descripcion, activo, predeterminad
     # Sin datos de Sernapesca (por ejemplo, «Crear ruta y empezar»): congelado, crudo IQF y la
     # presentación que dan las operaciones.
     _clasificar(ruta, clasificacion or {}, etapas)
+    validar_variante_activa(ruta, operaciones)
     ruta.full_clean()
     ruta.save()
     if predeterminada:
@@ -90,8 +98,8 @@ def estado_ruta(*, usuario, ruta, activo, predeterminada=False):
     if activo:
         ids = list(ruta.etapas.order_by("orden").values_list("tipo_proceso_id", flat=True))
         secuencia_validada(ids, bloquear=True)
-        if rutas_equivalentes(ruta.especie, ids, excluir=ruta.pk):
-            raise ValidationError("Ya existe otra ruta activa equivalente.")
+        ruta.activo = True
+        validar_variante_activa(ruta, ids)
     ruta.activo, ruta.predeterminada = activo, predeterminada and activo
     ruta.save(update_fields=["activo", "predeterminada"])
     if ruta.predeterminada:
@@ -115,8 +123,11 @@ def nombre_para_secuencia(especie, ids):
 def clasificar_ruta(*, usuario, ruta, **datos):
     """Producto según Sernapesca. No toca el proceso, así que vale también para rutas con historial."""
     exigir_gestion(usuario)
+    Especie.objects.select_for_update().get(pk=ruta.especie_id)
     ruta = RutaProceso.objects.select_for_update().get(pk=ruta.pk)
-    _clasificar(ruta, datos, list(ruta.etapas.select_related("tipo_proceso")))
+    etapas = list(ruta.etapas.select_related("tipo_proceso"))
+    _clasificar(ruta, datos, etapas)
+    validar_variante_activa(ruta, [etapa.tipo_proceso_id for etapa in etapas])
     ruta.full_clean()
     ruta.save(update_fields=list(CAMPOS_CLASIFICACION))
     return ruta

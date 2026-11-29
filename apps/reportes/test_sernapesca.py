@@ -322,6 +322,20 @@ class ReporteSernapescaTests(DatosDashboard, TestCase):
                                     ingresado_por=self.jefe)
         self.assertEqual(obtener_produccion_reporte(None, AHORA.date())[0]["bodega"], "Bodega sur")
 
+    def test_destino_y_produccion_conservan_clasificacion_del_lote(self):
+        from apps.trazabilidad.services_rutas import clasificar_ruta
+
+        self.despacho(pesos=("24.50",))
+        lote = DetalleDespacho.objects.get().caja.lote_produccion
+        ruta = RutaProceso.objects.create(nombre="Filete", especie=lote.especie, presentacion="FILETE",
+                                          codigo_producto_sernapesca="37774")
+        lote.ruta_proceso = ruta
+        lote.save(update_fields=["ruta_proceso"])
+        clasificar_ruta(usuario=self.jefe, ruta=ruta, presentacion="LOMOS / LOINS", codigo_producto_sernapesca="37775")
+        for reporte in (obtener_produccion_reporte, obtener_destino_reporte):
+            fila = reporte(None, AHORA.date())[0]
+            self.assertEqual((fila["presentacion"], fila["codigo_producto"]), ("FILETE", "37774"))
+
     def test_destino_en_toneladas_con_el_producto_de_la_ruta(self):
         self.despacho(pesos=("24.50",))
         caja = DetalleDespacho.objects.get().caja

@@ -263,6 +263,10 @@ class MigracionEspeciesV2Tests(DatosCajas, TransactionTestCase):
                     self.assertEqual({fila.pop("formato_codigo") for fila in despues}, {LoteProduccion.FORMATO_ANTIGUO})
                     for fila in antes[m]:
                         fila.pop("formato_codigo")
+                        # Al volver desde 0011, 0017 crea esta bodega y 0023 la fija en el lote.
+                        fila["bodega_al_crear"] = "Almacenamiento"
+                        # La migración 0021 clasifica la ruta histórica que contiene FILETEO.
+                        fila["producto_declarado"]["presentacion"] = "FILETE"
                 self.assertEqual(despues, antes[m])
         finally:
             MigrationExecutor(connection).migrate(actual)

@@ -98,7 +98,20 @@ class Recepcion(models.Model):
         return f"Recepción {self.pk}"
 
 
+def nombre_bodega_actual():
+    return BodegaSernapesca.objects.filter(activo=True, por_defecto=True).values_list("nombre", flat=True).first() or ""
+
+
 class DetalleRecepcion(models.Model):
+    bodega_al_recibir = models.CharField(max_length=80, blank=True, default="", editable=False)
+    codigo_recurso_recibido = models.CharField(max_length=30, blank=True, default="", editable=False)
+
+    def save(self, *args, **kwargs):
+        if self._state.adding:
+            self.bodega_al_recibir = nombre_bodega_actual()
+            self.codigo_recurso_recibido = self.especie.codigo_sernapesca
+        return super().save(*args, **kwargs)
+
     recepcion = models.ForeignKey(
         Recepcion,
         on_delete=models.PROTECT,
@@ -399,7 +412,21 @@ class UnidadFrio(models.Model):
         return self.nombre
 
 
-class EstanciaPartida(models.Model):
+class EstanciaConBodega(models.Model):
+    bodega_al_ingresar = models.CharField(max_length=80, blank=True, default="", editable=False)
+
+    class Meta:
+        abstract = True
+
+    def save(self, *args, **kwargs):
+        if self._state.adding:
+            self.bodega_al_ingresar = UnidadFrio.objects.values_list(
+                "bodega_sernapesca__nombre", flat=True,
+            ).get(pk=self.unidad_frio_id) or ""
+        return super().save(*args, **kwargs)
+
+
+class EstanciaPartida(EstanciaConBodega):
     partida = models.ForeignKey(
         PartidaProceso,
         on_delete=models.PROTECT,
@@ -516,6 +543,26 @@ class MermaProceso(models.Model):
 
 
 class LoteProduccion(models.Model):
+    bodega_al_crear = models.CharField(max_length=80, blank=True, default="", editable=False)
+    codigo_recurso_lote = models.CharField(max_length=30, blank=True, default="", editable=False)
+    producto_declarado = models.JSONField(null=True, blank=True, editable=False)
+
+    def save(self, *args, **kwargs):
+        if self._state.adding:
+            self.bodega_al_crear = nombre_bodega_actual()
+            self.codigo_recurso_lote = self.especie.codigo_sernapesca
+        campos = kwargs.get("update_fields")
+        if self.producto_declarado is None and self.ruta_proceso_id and (campos is None or "ruta_proceso" in campos):
+            ruta = self.ruta_proceso
+            self.producto_declarado = {
+                "linea": ruta.linea_elaboracion, "tipo_producto": ruta.tipo_producto,
+                "presentacion": ruta.presentacion, "tipo_presentacion": ruta.tipo_presentacion,
+                "codigo_producto": ruta.codigo_producto_sernapesca,
+            }
+            if campos is not None:
+                kwargs["update_fields"] = {*campos, "producto_declarado"}
+        return super().save(*args, **kwargs)
+
     FORMATO_ANTIGUO, FORMATO_ACTUAL = 1, 2
     codigo_lote = models.CharField(max_length=80, unique=True)
     # 1: folio (5) + especie (2) + correlativo (2) + fecha. 2: folio (3) + especie (2) + ruta (2) + correlativo (2) + fecha.

@@ -13,12 +13,8 @@ from .models import BodegaSernapesca, EstanciaPartida, UnidadFrio
 
 @dataclass(frozen=True)
 class BodegaCalculada:
-    bodega: BodegaSernapesca | None
+    nombre: str
     motivo: str
-
-    @property
-    def nombre(self):
-        return self.bodega.nombre if self.bodega else ""
 
 
 def bodega_por_defecto():
@@ -31,12 +27,12 @@ def prefetch_bodega(prefijo=""):
         f"{prefijo}partidas",
         Prefetch(
             f"{prefijo}partidas__estancias_frio",
-            queryset=EstanciaPartida.objects.select_related("unidad_frio__bodega_sernapesca"),
+            queryset=EstanciaPartida.objects.select_related("unidad_frio"),
         ),
     )
 
 
-def bodega_de_detalle(detalle, defecto):
+def bodega_de_detalle(detalle):
     """Calcula la bodega de un detalle de recepción con sus partidas precargadas."""
     estancias = [
         estancia
@@ -47,8 +43,8 @@ def bodega_de_detalle(detalle, defecto):
     if estancias:
         primera = min(estancias, key=lambda estancia: (estancia.fecha_hora_ingreso, estancia.pk))
         camara = primera.unidad_frio
-        if camara.bodega_sernapesca_id:
-            return BodegaCalculada(camara.bodega_sernapesca, f"Según la cámara {camara.nombre}")
-    if defecto:
-        return BodegaCalculada(defecto, "Bodega por defecto")
-    return BodegaCalculada(None, "Sin bodega configurada")
+        if primera.bodega_al_ingresar:
+            return BodegaCalculada(primera.bodega_al_ingresar, f"Según la cámara {camara.nombre}")
+    if detalle.bodega_al_recibir:
+        return BodegaCalculada(detalle.bodega_al_recibir, "Bodega por defecto")
+    return BodegaCalculada("", "Sin bodega configurada")

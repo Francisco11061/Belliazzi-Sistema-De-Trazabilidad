@@ -13,6 +13,7 @@ from .correcciones import (
     CAMPOS_DESPACHO, corregir_caja, corregir_despacho, corregir_estancia_tunel, corregir_etapa,
     corregir_lote, corregir_merma, corregir_pesaje, tipo_correccion,
 )
+from .permisos_correccion import puede_corregir
 from .forms_correcciones import (
     CorreccionCajaForm, CorreccionDespachoForm, CorreccionEtapaForm, CorreccionLoteForm,
     CorreccionMermaForm, CorreccionPesajeForm, CorreccionTunelForm,
@@ -110,9 +111,9 @@ def corregir(request, tipo, pk):
         raise Http404
     registro = get_object_or_404(tipo_registro.modelo, pk=pk)
     volver = pantalla["volver"](registro)
-    bloqueo = tipo_registro.bloqueo(registro)
-    if bloqueo is None and not tipo_registro.permitido(request.user, registro):
+    if not puede_corregir(request.user, tipo_registro.autor_id(registro), tipo_registro.creado_en(registro)):
         raise PermissionDenied
+    bloqueo = tipo_registro.bloqueo(registro)
     inicial = pantalla["inicial"](registro)
     opciones = pantalla.get("opciones", lambda r: {})(registro)
     form = pantalla["form"](request.POST if request.method == "POST" and not bloqueo else None, initial=inicial, **opciones)

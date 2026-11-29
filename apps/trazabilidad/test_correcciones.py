@@ -78,6 +78,24 @@ class CorreccionCajaYLoteTests(DatosCajas, TestCase):
         with self.assertRaisesMessage(ValidationError, "no superar"):
             corregir_caja(caja=self.primera, usuario=self.jefe, peso_neto_kg=Decimal("99"), motivo="Error")
 
+    def test_completar_peso_historico_respeta_otras_cajas(self):
+        segunda = self.caja(peso_neto_kg=Decimal("5"))
+        type(segunda).objects.filter(pk=segunda.pk).update(peso_neto_kg=None)
+        with self.assertRaisesMessage(ValidationError, "Supera lo disponible"):
+            corregir_caja(caja=segunda, usuario=self.jefe, peso_neto_kg=Decimal("20"), motivo="Completar peso")
+        segunda.refresh_from_db()
+        self.assertIsNone(segunda.peso_neto_kg)
+        corregir_caja(caja=segunda, usuario=self.jefe, peso_neto_kg=Decimal("5.20"), motivo="Completar peso")
+        self.assertEqual(self.resumen().disponible_empacar, Decimal("0"))
+
+    def test_registro_bloqueado_respeta_permiso_de_su_autor(self):
+        despacho = Despacho.objects.create(fecha_hora_despacho=timezone.now(), registrado_por=self.jefe)
+        DetalleDespacho.objects.create(despacho=despacho, caja=self.primera)
+        self.client.force_login(_encargada())
+        url = reverse("trazabilidad:corregir_registro", args=["caja", self.primera.pk])
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.assertEqual(self.client.post(url).status_code, 403)
+
     def test_caja_despachada_queda_bloqueada(self):
         despacho = Despacho.objects.create(fecha_hora_despacho=timezone.now(), registrado_por=self.jefe)
         DetalleDespacho.objects.create(despacho=despacho, caja=self.primera)

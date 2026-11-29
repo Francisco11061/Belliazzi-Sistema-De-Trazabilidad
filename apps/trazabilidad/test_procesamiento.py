@@ -383,9 +383,9 @@ class ProcesamientoTests(DatosProcesamiento, TestCase):
         tipo.activo = False
         tipo.save()
         migracion = import_module("apps.trazabilidad.migrations.0005_catalogo_procesamiento")
-        with connection.schema_editor() as editor:
-            migracion.asegurar_tipos(apps, editor)
-            migracion.asegurar_tipos(apps, editor)
+        editor = connection.schema_editor()
+        migracion.asegurar_tipos(apps, editor)
+        migracion.asegurar_tipos(apps, editor)
         tipo.refresh_from_db()
         self.assertEqual(tipo.nombre, "Nombre existente")
         self.assertFalse(tipo.activo)

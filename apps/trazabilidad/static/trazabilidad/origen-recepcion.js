@@ -10,20 +10,18 @@
     const leer = id => JSON.parse(bloque.querySelector(`#${id}`).textContent);
     const fechaCorta = iso => iso.split('-').reverse().slice(0, 2).join('/');
 
-    // Un campo se puede rellenar si está vacío, si conserva el valor con que se abrió la página
-    // o si lo rellenó este mismo autocompletado. Lo que la persona escribió a mano no se toca.
-    const alAbrir = new Map();
-    for (const nombre of ['matricula_embarcacion', 'rpa_embarcacion', 'caleta_desembarque', 'codigo_agente']) {
-        const entrada = campo(nombre);
-        if (entrada) alAbrir.set(nombre, entrada.value);
-    }
+    // Solo reemplazar datos vacíos o vinculados al origen anterior.
     const rellenados = new Map();
+    const camposBarco = ['matricula_embarcacion', 'rpa_embarcacion', 'caleta_desembarque', 'codigo_agente'];
+    for (const nombre of camposBarco) {
+        campo(nombre).addEventListener('input', () => rellenados.delete(nombre));
+    }
 
     function rellenar(valores) {
         for (const [nombre, valor] of Object.entries(valores)) {
             const entrada = campo(nombre);
             if (!entrada) continue;
-            const libre = !entrada.value || entrada.value === alAbrir.get(nombre) || entrada.value === rellenados.get(nombre);
+            const libre = !entrada.value || entrada.value === rellenados.get(nombre);
             if (libre) {
                 entrada.value = valor;
                 rellenados.set(nombre, valor);
@@ -35,7 +33,7 @@
         for (const nombre of nombres) {
             const entrada = campo(nombre);
             if (entrada && rellenados.has(nombre) && entrada.value === rellenados.get(nombre)) {
-                entrada.value = alAbrir.get(nombre) || '';
+                entrada.value = '';
             }
             rellenados.delete(nombre);
         }
@@ -44,11 +42,12 @@
     function sugerencias({ entrada, lista, guardados, titulo, alElegir, alSoltar, aviso, texto, cierre = 'Revísalos antes de guardar.' }) {
         const porTitulo = new Map();
         for (const item of guardados) {
-            const texto = titulo(item, guardados);
+            const texto = titulo(item);
             porTitulo.set(normalizar(texto), item);
             lista.append(new Option(texto, texto));
         }
-        let elegido = null;
+        // En la pantalla de corrección, identificar también el origen cargado desde la base.
+        let elegido = entrada.value.trim() ? entrada.value : null;
         entrada.addEventListener('input', () => {
             const item = porTitulo.get(normalizar(entrada.value));
             if (item) {
@@ -63,13 +62,23 @@
         });
     }
 
-    const camposBarco = ['matricula_embarcacion', 'rpa_embarcacion', 'caleta_desembarque', 'codigo_agente'];
+    const barcos = leer('datos-embarcaciones-guardadas');
+    const nombresBarco = new Map();
+    for (const barco of barcos) {
+        const nombre = normalizar(barco.nombre_embarcacion);
+        nombresBarco.set(nombre, (nombresBarco.get(nombre) || 0) + 1);
+    }
+    const embarcacionInicial = tipo.value === bloque.dataset.origenEmbarcacion && campo('nombre_embarcacion').value;
+    const proveedorInicial = tipo.value === bloque.dataset.origenComercializadora && campo('proveedor').value;
+    const camposIniciales = embarcacionInicial ? camposBarco : proveedorInicial ? ['codigo_agente'] : [];
+    for (const nombre of camposIniciales) rellenados.set(nombre, campo(nombre).value);
+
     sugerencias({
         entrada: campo('nombre_embarcacion'),
         lista: bloque.querySelector('#embarcaciones-guardadas'),
-        guardados: leer('datos-embarcaciones-guardadas'),
+        guardados: barcos,
         // Si dos barcos se llaman igual, la matrícula y el RPA los distinguen en la lista.
-        titulo: (barco, todos) => todos.filter(b => normalizar(b.nombre_embarcacion) === normalizar(barco.nombre_embarcacion)).length === 1
+        titulo: barco => nombresBarco.get(normalizar(barco.nombre_embarcacion)) === 1
             ? barco.nombre_embarcacion
             : [barco.nombre_embarcacion, barco.matricula_embarcacion, barco.rpa_embarcacion].filter(Boolean).join(' — '),
         alElegir: barco => {
@@ -96,7 +105,21 @@
         cierre: 'Revísalo antes de guardar.',
     });
 
+    // El código pertenece al origen elegido. Cada tipo conserva su propio borrador.
+    const agente = campo('codigo_agente');
+    const agentes = new Map();
+    let tipoAnterior = tipo.value;
+
     function actualizarOrigen() {
+        if (tipoAnterior !== tipo.value) {
+            agentes.set(tipoAnterior, { valor: agente.value,
+                sugerido: rellenados.get('codigo_agente') });
+            const anterior = agentes.get(tipo.value);
+            agente.value = anterior?.valor || '';
+            rellenados.delete('codigo_agente');
+            if (anterior?.sugerido !== undefined) rellenados.set('codigo_agente', anterior.sugerido);
+            tipoAnterior = tipo.value;
+        }
         const esEmbarcacion = tipo.value === bloque.dataset.origenEmbarcacion;
         const esComercializadora = tipo.value === bloque.dataset.origenComercializadora;
         datos.hidden = datos.disabled = !esEmbarcacion;

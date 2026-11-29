@@ -3,6 +3,37 @@
 from django.db import migrations
 
 
+def archivar_solicitudes(apps, schema_editor):
+    # Conservar los IDs originales, fechas, responsables, resoluciones y etapas sin FK al catálogo activo.
+    q = schema_editor.quote_name
+    with schema_editor.connection.cursor() as cursor:
+        for nombre in ("SolicitudRuta", "EtapaSolicitudRuta"):
+            tabla = apps.get_model("trazabilidad", nombre)._meta.db_table
+            archivo = q(tabla + "_archivo")
+            cursor.execute(f"CREATE TABLE IF NOT EXISTS {archivo} AS SELECT * FROM {q(tabla)} WHERE 1=0")
+            cursor.execute(f"INSERT INTO {archivo} SELECT t.* FROM {q(tabla)} t "
+                           f"WHERE NOT EXISTS (SELECT 1 FROM {archivo} a WHERE a.id=t.id)")
+
+
+def recuperar_solicitudes(apps, schema_editor):
+    from django.core.management.color import no_style
+
+    conexion = schema_editor.connection
+    q = schema_editor.quote_name
+    modelos = [apps.get_model("trazabilidad", nombre) for nombre in ("SolicitudRuta", "EtapaSolicitudRuta")]
+    with conexion.cursor() as cursor:
+        tablas = set(conexion.introspection.table_names(cursor))
+        for modelo in modelos:
+            tabla = modelo._meta.db_table
+            archivo = tabla + "_archivo"
+            if archivo in tablas:
+                columnas = ", ".join(q(c.column) for c in modelo._meta.local_fields)
+                cursor.execute(f"INSERT INTO {q(tabla)} ({columnas}) SELECT {columnas} FROM {q(archivo)}")
+                cursor.execute(f"DROP TABLE {q(archivo)}")
+        for sentencia in conexion.ops.sequence_reset_sql(no_style(), modelos):
+            cursor.execute(sentencia)
+
+
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -10,6 +41,7 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
+        migrations.RunPython(archivar_solicitudes, recuperar_solicitudes),
         migrations.RemoveField(
             model_name="solicitudruta",
             name="especie",

@@ -40,6 +40,31 @@ class ClasificacionRutaTests(DatosGestionRutas, TestCase):
         self.assertEqual((ruta.linea_elaboracion, ruta.tipo_producto, ruta.presentacion, ruta.tipo_presentacion),
                          ("CONGELADO", "CRUDO IQF", "FILETE", ""))
 
+    def test_variantes_activas_comparten_pasos_sin_duplicar_producto(self):
+        from django.core.exceptions import ValidationError
+        from .services_rutas import clasificar_ruta, estado_ruta
+
+        primera = self.nueva(nombre="Sin piel", clasificacion=self.clasificacion())
+        con_piel = self.clasificacion(tipo_presentacion="CON PIEL / SIN ESPINAS / SIN ESCAMAS",
+                                      codigo_producto_sernapesca="98765")
+        segunda = self.nueva(nombre="Con piel", clasificacion=con_piel)
+        from .forms import RutaPartidaForm
+        habitual = RutaPartidaForm(partida=self.partida)
+        url = reverse("trazabilidad:seleccionar_operaciones", args=[self.partida.pk])
+        respuesta = self.client.post(url, self.secuencia_post(cantidad_kg="100", accion="buscar"))
+        for formulario in (habitual, respuesta.context["form"]):
+            etiquetas = {opcion.value: texto for opcion, texto in formulario.fields["ruta"].choices if opcion}
+            for ruta in (primera, segunda):
+                self.assertIn(ruta.codigo_producto_sernapesca, etiquetas[ruta.pk])
+                self.assertIn(ruta.get_tipo_presentacion_display(), etiquetas[ruta.pk])
+        estado_ruta(usuario=self.jefe, ruta=segunda, activo=False)
+        estado_ruta(usuario=self.jefe, ruta=segunda, activo=True)
+        with self.assertRaises(ValidationError):
+            clasificar_ruta(usuario=self.jefe, ruta=segunda, **self.clasificacion())
+        with self.assertRaises(ValidationError):
+            self.nueva(nombre="Duplicada", clasificacion=self.clasificacion())
+        self.assertNotEqual(primera.codigo_lote, segunda.codigo_lote)
+
     def test_tipo_de_presentacion_se_elige_en_la_ruta(self):
         ruta = self.nueva(nombre="Filete sin piel", clasificacion={"tipo_presentacion": "SIN PIEL / SIN ESPINAS"})
         self.assertEqual((ruta.presentacion, ruta.tipo_presentacion), ("FILETE", "SIN PIEL / SIN ESPINAS"))

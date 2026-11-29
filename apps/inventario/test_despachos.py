@@ -402,7 +402,9 @@ class MigracionDespachoTests(DatosDespacho, TransactionTestCase):
             apps=executor.loader.project_state(anterior).apps
             antiguo=apps.get_model('inventario','Despacho').objects.create(fecha_hora_despacho=timezone.now(),destino='Histórico',registrado_por_id=self.usuario.pk)
             apps.get_model('inventario','DetalleDespacho').objects.create(despacho_id=antiguo.pk,caja_id=self.registro.pk)
-            antes=list(EstanciaCaja.objects.values())
+            estancia_anterior = apps.get_model("inventario", "EstanciaCaja")
+            campos = [campo.attname for campo in estancia_anterior._meta.concrete_fields]
+            antes = list(estancia_anterior.objects.order_by("pk").values(*campos))
             caja_antes=Caja.objects.values().get(pk=self.registro.pk)
             MigrationExecutor(connection).migrate(actual)
             despacho=Despacho.objects.get(pk=antiguo.pk)
@@ -411,7 +413,7 @@ class MigracionDespachoTests(DatosDespacho, TransactionTestCase):
             self.assertEqual(despacho.numero_documento,'')
             self.assertIsNone(despacho.fecha_documento)
             self.assertEqual(despacho.detalles.get().caja_id,self.registro.pk)
-            self.assertEqual(list(EstanciaCaja.objects.values()),antes)
+            self.assertEqual(list(EstanciaCaja.objects.order_by("pk").values(*campos)), antes)
             self.assertEqual(Caja.objects.values().get(pk=self.registro.pk),caja_antes)
         finally:MigrationExecutor(connection).migrate(actual)
 

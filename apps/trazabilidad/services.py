@@ -242,6 +242,8 @@ def corregir_recepcion(
                 "Esta recepción ya inició su procesamiento. Las especies y sus pesos "
                 "no pueden modificarse para preservar la trazabilidad."
             )
+        if detalle.especie_id != pendiente.especie_id:
+            valores["codigo_recurso_recibido"] = pendiente.especie.codigo_sernapesca
         actualizaciones.append((detalle, preparar(detalle, valores)))
         if not procesada:
             for raiz in raices:

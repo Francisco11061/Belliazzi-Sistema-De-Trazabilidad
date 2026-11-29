@@ -32,6 +32,19 @@ class PendientesDePlantaTests(DatosProcesamiento, TestCase):
     def grupos(self, usuario=None):
         return {g["clave"]: g for g in pendientes_de_planta(usuario or self.encargada)["grupos"]}
 
+    def test_partida_pequena_sin_asignar_cuenta_en_menu_e_inicio(self):
+        from django.test import RequestFactory
+        from apps.usuarios.templatetags.navegacion import _contadores_planta
+        from .services import registrar_peso_postproceso, retirar_de_tunel
+
+        self.iniciar()
+        self.completar()
+        self.enviar()
+        retirar_de_tunel(partida=self.partida, usuario=self.usuario)
+        registrar_peso_postproceso(partida=self.partida, peso_kg=Decimal("4"), usuario=self.usuario)
+        self.assertEqual(self.grupos()["empaque"]["total"], 1)
+        self.assertEqual(_contadores_planta(RequestFactory().get("/"), True)["lotes"][0], 1)
+
     def test_cada_etapa_aparece_en_su_grupo_con_su_siguiente_paso(self):
         self.assertEqual(list(self.grupos()), ["DISPONIBLE"])
         self.iniciar()

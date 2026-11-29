@@ -2,6 +2,7 @@ from decimal import Decimal
 from django import forms
 from django.forms import BaseFormSet, formset_factory
 from . import canasta
+from .forms import RutaHabitualChoice
 from .models import Especie, RutaProceso, TipoProceso
 from .services_rutas import secuencia_validada
 
@@ -57,5 +58,5 @@ SecuenciaFormSet = formset_factory(OperacionSecuenciaForm, formset=SecuenciaBase
 
 class SeleccionOperacionesForm(forms.Form):
     cantidad_kg = forms.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal("0.01"), label="Cantidad a procesar (kg)")
-    ruta = forms.ModelChoiceField(queryset=RutaProceso.objects.none(), required=False, label="Ruta autorizada coincidente")
+    ruta = RutaHabitualChoice(queryset=RutaProceso.objects.none(), required=False, label="Ruta autorizada coincidente")
     nombre_ruta = forms.CharField(required=False, max_length=120, label="Nombre de la ruta (opcional)")

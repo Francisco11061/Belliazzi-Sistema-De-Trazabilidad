@@ -19,7 +19,7 @@ from config.errores import respuesta_error
 from .forms import EspecieRecibidaFormSet, OrigenRecepcionForm, RecepcionFiltroForm, RecepcionForm
 from .models import Correccion, EtapaRutaProceso, OrigenSernapesca, PartidaProceso, Recepcion
 from .services import registrar_recepcion, corregir_recepcion as corregir_recepcion_service
-from .bodegas import bodega_de_detalle, bodega_por_defecto, prefetch_bodega
+from .bodegas import bodega_de_detalle, prefetch_bodega
 from .constantes import ETIQUETAS_CAMPOS_RECEPCION
 from .permisos_correccion import puede_corregir
 from .formato import formatear_kg, formatear_valor_correccion
@@ -207,9 +207,8 @@ def detalle_recepcion(request, pk):
     )
     # Use the prefetched details; preserve all origins on historical receptions.
     detalles = list(recepcion.detalles.all())
-    defecto = bodega_por_defecto()
     for detalle in detalles:
-        detalle.bodega_calculada = bodega_de_detalle(detalle, defecto)
+        detalle.bodega_calculada = bodega_de_detalle(detalle)
     origenes = list({
         detalle.origen_sernapesca_id: detalle.origen_sernapesca
         for detalle in detalles

@@ -348,7 +348,9 @@ class MigracionBajaTests(DatosBaja, TransactionTestCase):
             executor.migrate(anterior)
             apps=executor.loader.project_state(anterior).apps
             antigua=apps.get_model('inventario','BajaCaja').objects.create(caja_id=self.registro.pk,motivo='Histórica sin tipo',fecha_hora_evento=timezone.now(),registrado_por_id=self.usuario.pk)
-            antes=list(EstanciaCaja.objects.values())
+            estancia_anterior = apps.get_model("inventario", "EstanciaCaja")
+            campos = [campo.attname for campo in estancia_anterior._meta.concrete_fields]
+            antes = list(estancia_anterior.objects.order_by("pk").values(*campos))
             caja_antes=Caja.objects.values().get(pk=self.registro.pk)
             MigrationExecutor(connection).migrate(actual)
             baja=BajaCaja.objects.get(pk=antigua.pk)
@@ -356,6 +358,6 @@ class MigracionBajaTests(DatosBaja, TransactionTestCase):
             self.assertEqual(baja.motivo,'Histórica sin tipo')
             self.assertEqual(baja.fecha_hora_evento,antigua.fecha_hora_evento)
             self.assertEqual(baja.caja_id,self.registro.pk)
-            self.assertEqual(list(EstanciaCaja.objects.values()),antes)
+            self.assertEqual(list(EstanciaCaja.objects.order_by("pk").values(*campos)), antes)
             self.assertEqual(Caja.objects.values().get(pk=self.registro.pk),caja_antes)
         finally:MigrationExecutor(connection).migrate(actual)

@@ -30,11 +30,11 @@ def _contadores_planta(request, gestion):
 
         # Se cuenta en Python: un aggregate condicional sobre estas anotaciones es muy lento en PostgreSQL.
         filas = seguimientos_operativos().filter(estado=PartidaProceso.Estado.ACTIVA).values_list(
-            "categoria_operativa", "disponible_lote_kg", "situacion")
+            "categoria_operativa", "disponible_lote_kg", "situacion", "asignado_lotes_kg")
         atender = empaque = historial = 0
-        for categoria, disponible, situacion in filas:
+        for categoria, disponible, situacion, asignado in filas:
             atender += categoria == "atender"
-            empaque += categoria == "empaque" and disponible >= SALDO_MINIMO_KG
+            empaque += categoria == "empaque" and (not asignado or disponible >= SALDO_MINIMO_KG)
             historial += situacion == "NO_OPERABLE"
         estados = list(cajas_con_inventario().filter(estado_inventario__in=("PENDIENTE", "REVISION")).values_list(
             "estado_inventario", flat=True))
