@@ -48,7 +48,8 @@ class OrigenRecepcionForm(forms.Form):
     )
     tipo_origen = forms.CharField(max_length=80, required=False, label="Tipo de origen", widget=forms.Select)
     codigo_agente = forms.CharField(max_length=50, required=False, label="Código agente de origen")
-    proveedor = forms.CharField(max_length=150, required=False, label="Proveedor")
+    proveedor = forms.CharField(max_length=150, required=False, label="Proveedor",
+                                widget=forms.TextInput(attrs={"list": "proveedores-guardados", "autocomplete": "off"}))
     nombre_embarcacion = forms.CharField(
         max_length=150, required=False, label="Nombre de la embarcación",
         widget=forms.TextInput(attrs={"list": "embarcaciones-guardadas", "autocomplete": "off"}),

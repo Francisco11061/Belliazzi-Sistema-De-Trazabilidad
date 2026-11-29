@@ -298,8 +298,35 @@ class RecepcionViewsTests(TestCase):
         self.assertEqual(origen.proveedor, self.datos_origen["proveedor"])
         self.assertEqual(self.client.get(url).context["embarcaciones_guardadas"], [{
             "nombre_embarcacion": "El Gato", "matricula_embarcacion": "Valdivia 123",
-            "rpa_embarcacion": "001234",
+            "rpa_embarcacion": "001234", "caleta_desembarque": "Niebla",
+            "codigo_agente": self.datos_origen.get("codigo_agente", ""), "fecha": timezone.localdate().isoformat(),
         }])
+
+    def test_barcos_y_proveedores_se_completan_con_su_ultima_recepcion(self):
+        self.client.force_login(self.jefe)
+        url = reverse("trazabilidad:nueva_recepcion")
+        nueva = self.client.get(url)
+        self.assertEqual(nueva.context["origen"]["fecha_desembarque"].value(), timezone.localdate())
+        self.assertContains(nueva, 'list="proveedores-guardados"')
+        barco = {"tipo_origen": "Embarcación artesanal", "nombre_embarcacion": "Luna",
+                 "matricula_embarcacion": "VAL-1", "rpa_embarcacion": "900"}
+        antes = timezone.localtime() - timezone.timedelta(days=3)
+        for folio, caleta, agente, cuando in (("F-1", "Niebla", "A-1", antes), ("F-2", "Corral", "A-2", timezone.localtime())):
+            datos = self.datos_validos() | barco | {"folio_origen": folio, "caleta_desembarque": caleta, "codigo_agente": agente,
+                                                     "fecha_hora_recepcion": cuando.strftime("%Y-%m-%dT%H:%M")}
+            self.assertEqual(self.client.post(url, datos).status_code, 302)
+        for folio, nombre, agente in (("F-3", "Pesquera Sur", "C-9"), ("F-4", "Niño 3", "")):
+            tipo = "Comercializadora" if nombre == "Pesquera Sur" else "Embarcación artesanal"
+            datos = self.datos_validos() | {"folio_origen": folio, "tipo_origen": tipo, "codigo_agente": agente,
+                                            "proveedor": nombre, "nombre_embarcacion": nombre}
+            self.assertEqual(self.client.post(url, datos).status_code, 302)
+        contexto = self.client.get(url).context
+        barcos = {b["nombre_embarcacion"]: b for b in contexto["embarcaciones_guardadas"]}
+        # Cada barco con lo de su última llegada, no lo del último barco que llegó.
+        self.assertEqual((barcos["Luna"]["caleta_desembarque"], barcos["Luna"]["codigo_agente"]), ("Corral", "A-2"))
+        self.assertEqual(barcos["Niño 3"]["codigo_agente"], "")
+        self.assertEqual([p["proveedor"] for p in contexto["proveedores_guardados"]], ["Pesquera Sur"])
+        self.assertEqual(contexto["proveedores_guardados"][0]["codigo_agente"], "C-9")
 
     def test_corregir_datos_de_embarcacion_actualiza_sugerencias_y_audita(self):
         self.client.force_login(self.jefe)

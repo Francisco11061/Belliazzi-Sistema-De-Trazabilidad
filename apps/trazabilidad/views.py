@@ -6,7 +6,7 @@ from datetime import datetime, time
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
-from django.db.models import Count, Q
+from django.db.models import Count, Max, Q
 from django.http import HttpResponse
 from django.views.decorators.cache import never_cache
 from django.shortcuts import get_object_or_404, redirect, render
@@ -39,7 +39,7 @@ from .selectors import partidas_con_disponibilidad, puede_asignar_lote, lotes_co
 from .seguimiento_operativo import CATEGORIAS, seguimientos_operativos
 from .services import crear_lote_produccion, agregar_consumo_lote, dar_por_terminada_partida, dar_por_terminado_lote
 from .forms import ComposicionCajaFormSet, CajaFiltroForm, CajaForm, SeleccionarLoteCajaForm
-from .constantes import CAMPOS_EMBARCACION, ORIGEN_EMBARCACION, PESO_MAXIMO_CAJA_KG
+from .constantes import CAMPOS_EMBARCACION, ORIGEN_COMERCIALIZADORA, ORIGEN_EMBARCACION, PESO_MAXIMO_CAJA_KG
 from .models import LoteProduccion, PresentacionBolsa
 from .selectors import lotes_con_empaque, cajas_con_peso, puede_crear_caja, puede_terminar_lote, puede_terminar_partida
 from .selectors import cajas_con_trazabilidad
@@ -123,12 +123,32 @@ def lista_recepciones(request):
 
 
 def _contexto_origen_recepcion():
-    embarcaciones = OrigenSernapesca.objects.filter(
-        tipo_origen=ORIGEN_EMBARCACION, detalles_recepcion__isnull=False,
-    ).exclude(nombre_embarcacion="").order_by("nombre_embarcacion").values(
-        "nombre_embarcacion", "matricula_embarcacion", "rpa_embarcacion",
-    ).distinct()
-    return {"tipo_embarcacion": ORIGEN_EMBARCACION, "embarcaciones_guardadas": list(embarcaciones)}
+    """Barcos y proveedores ya usados, con los datos de su última recepción, para completar el formulario."""
+    filas = OrigenSernapesca.objects.filter(
+        tipo_origen__in=[ORIGEN_EMBARCACION, ORIGEN_COMERCIALIZADORA], detalles_recepcion__isnull=False,
+    ).annotate(ultima=Max("detalles_recepcion__recepcion__fecha_hora_recepcion")).order_by("-ultima", "-pk").values(
+        "tipo_origen", "nombre_embarcacion", "matricula_embarcacion", "rpa_embarcacion",
+        "caleta_desembarque", "codigo_agente", "proveedor", "ultima",
+    )
+    barcos, proveedores = {}, {}
+    for fila in filas:  # De la más reciente a la más antigua: la primera de cada barco o proveedor manda.
+        fecha = timezone.localtime(fila["ultima"]).date().isoformat()
+        if fila["tipo_origen"] == ORIGEN_EMBARCACION and fila["nombre_embarcacion"].strip():
+            clave = (fila["nombre_embarcacion"].strip().lower(), fila["matricula_embarcacion"], fila["rpa_embarcacion"])
+            barcos.setdefault(clave, {
+                "nombre_embarcacion": fila["nombre_embarcacion"], "matricula_embarcacion": fila["matricula_embarcacion"],
+                "rpa_embarcacion": fila["rpa_embarcacion"], "caleta_desembarque": fila["caleta_desembarque"],
+                "codigo_agente": fila["codigo_agente"], "fecha": fecha,
+            })
+        elif fila["tipo_origen"] == ORIGEN_COMERCIALIZADORA and fila["proveedor"].strip():
+            proveedores.setdefault(fila["proveedor"].strip().lower(), {
+                "proveedor": fila["proveedor"], "codigo_agente": fila["codigo_agente"], "fecha": fecha,
+            })
+    return {
+        "tipo_embarcacion": ORIGEN_EMBARCACION,
+        "embarcaciones_guardadas": sorted(barcos.values(), key=lambda b: b["nombre_embarcacion"].lower()),
+        "proveedores_guardados": sorted(proveedores.values(), key=lambda p: p["proveedor"].lower()),
+    }
 
 
 @jefe_o_encargada_requerido
@@ -165,7 +185,7 @@ def nueva_recepcion(request):
                 return redirect("trazabilidad:detalle_recepcion", pk=recepcion.pk)
     else:
         form = RecepcionForm(initial={"fecha_hora_recepcion": timezone.localtime()})
-        origen = OrigenRecepcionForm()
+        origen = OrigenRecepcionForm(initial={"fecha_desembarque": timezone.localdate()})
         especies = EspecieRecibidaFormSet(prefix="especies")
 
     return render(
