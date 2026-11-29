@@ -6,6 +6,7 @@ from django.forms import BaseFormSet, formset_factory
 from django.db.models import Prefetch
 from django.utils import timezone
 
+from .formato import formatear_kg
 from .models import Correccion, Especie, UnidadFrio, RutaProceso, EtapaRutaProceso, Pesaje, MermaProceso
 from .selectors import SITUACIONES
 from .models import LoteProduccion, ConsumoLote
@@ -47,7 +48,8 @@ class OrigenRecepcionForm(forms.Form):
     )
     tipo_origen = forms.CharField(max_length=80, required=False, label="Tipo de origen", widget=forms.Select)
     codigo_agente = forms.CharField(max_length=50, required=False, label="Código agente de origen")
-    proveedor = forms.CharField(max_length=150, required=False, label="Proveedor")
+    proveedor = forms.CharField(max_length=150, required=False, label="Proveedor",
+                                widget=forms.TextInput(attrs={"list": "proveedores-guardados", "autocomplete": "off"}))
     nombre_embarcacion = forms.CharField(
         max_length=150, required=False, label="Nombre de la embarcación",
         widget=forms.TextInput(attrs={"list": "embarcaciones-guardadas", "autocomplete": "off"}),
@@ -156,7 +158,7 @@ EspecieRecibidaFormSet = formset_factory(
 class RecepcionFiltroForm(forms.Form):
     q = forms.CharField(
         required=False, label="",
-        widget=forms.TextInput(attrs={"placeholder": "Buscar por ID, folio o proveedor..."}),
+        widget=forms.TextInput(attrs={"placeholder": "Proveedor o folio Sernapesca"}),
     )
     especie = forms.ModelChoiceField(
         queryset=Especie.objects.filter(activo=True), required=False,
@@ -191,7 +193,7 @@ class RecepcionFiltroForm(forms.Form):
 class MotivoCorreccionForm(forms.Form):
     motivo = forms.CharField(
         max_length=Correccion._meta.get_field("motivo").max_length,
-        label="Motivo de la corrección", widget=forms.Textarea,
+        label="¿Por qué se corrige?", widget=forms.Textarea(attrs={"rows": 3}),
         error_messages={"required": "Indica el motivo de la corrección."},
     )
 
@@ -261,9 +263,8 @@ class RecepcionCorreccionForm(RecepcionForm):
 
 
 class PartidaFiltroForm(forms.Form):
-    q = forms.IntegerField(required=False, min_value=1, max_value=9223372036854775807,
-                           label="N.º de seguimiento o recepción",
-                           widget=forms.NumberInput(attrs={"placeholder": "Ej. 125", "inputmode": "numeric"}))
+    q = forms.CharField(required=False, max_length=100, label="Buscar",
+                        widget=forms.TextInput(attrs={"placeholder": "Especie, proveedor o folio Sernapesca"}))
     partida = forms.IntegerField(required=False, min_value=1, max_value=9223372036854775807, label="ID de seguimiento")
     recepcion = forms.IntegerField(required=False, min_value=1, max_value=9223372036854775807, label="ID de recepción")
     especie = forms.ModelChoiceField(
@@ -291,7 +292,7 @@ class CantidadPartidaForm(forms.Form):
     def clean_cantidad_kg(self):
         cantidad = self.cleaned_data["cantidad_kg"]
         if cantidad > self.partida.cantidad_inicial_kg:
-            raise forms.ValidationError("La cantidad no puede superar la cantidad de este seguimiento.")
+            raise forms.ValidationError("La cantidad no puede superar los kilos de este producto.")
         return cantidad
 
 
@@ -310,7 +311,9 @@ class EnviarMantencionForm(CantidadPartidaForm):
 
 class RutaHabitualChoice(forms.ModelChoiceField):
     def label_from_instance(self, obj):
-        return obj.nombre + " — " + " → ".join(e.tipo_proceso.nombre for e in obj.etapas.all())
+        pasos = " → ".join(e.tipo_proceso.nombre for e in obj.etapas.all())
+        partes = [obj.nombre, pasos, obj.get_tipo_presentacion_display(), obj.codigo_producto_sernapesca]
+        return " — ".join(parte for parte in partes if parte)
 
 
 class SeleccionRutaMixin:
@@ -336,7 +339,7 @@ class SeleccionRutaMixin:
         elif len(predeterminadas) > 1:
             self.fields["ruta"].help_text = "Hay varias rutas predeterminadas. La configuración es ambigua; seleccione una ruta."
         if not opciones:
-            self.fields["ruta"].help_text = "No hay rutas activas para esta especie. Solicite su configuración en Administración."
+            self.fields["ruta"].help_text = "No hay rutas activas para esta especie."
 
 
 class RutaPartidaForm(SeleccionRutaMixin, forms.Form):
@@ -363,7 +366,7 @@ class TunelPartidaForm(forms.Form):
 
 
 class PesoPostprocesoForm(forms.Form):
-    peso_kg = Pesaje._meta.get_field("peso_kg").formfield(label="Peso postproceso (kg)", min_value=Decimal("0.01"))
+    peso_kg = Pesaje._meta.get_field("peso_kg").formfield(label="Peso final (kg)", min_value=Decimal("0.01"))
 
 
 class MermaProcesoForm(forms.Form):
@@ -387,7 +390,7 @@ class CrearLoteForm(CantidadLoteForm):
     ))
     fecha_vencimiento = forms.DateField(required=False, label="Fecha de vencimiento", widget=forms.DateInput(
         format="%Y-%m-%d", attrs={"type": "date"},
-    ), help_text="Ingresa la fecha cuando esté definida. No se calcula automáticamente.")
+    ))
     observaciones = forms.CharField(required=False, label="Observaciones", widget=forms.Textarea(attrs={"rows": 3}))
     field_order = ["fecha_elaboracion", "fecha_vencimiento", "cantidad_kg", "observaciones"]
 
@@ -401,12 +404,12 @@ class CrearLoteForm(CantidadLoteForm):
 
 class SeguimientoLoteChoiceField(forms.ModelChoiceField):
     def label_from_instance(self, partida):
-        disponible = format(partida.disponible_lote_kg, ".2f").replace(".", ",")
-        return f"Seguimiento #{partida.pk} · {disponible} kg disponibles"
+        disponible = partida.disponible_lote_kg
+        return f"{partida.especie_nombre} · {partida.procedencia} · {formatear_kg(disponible)} disponibles"
 
 
 class AgregarConsumoLoteForm(CantidadLoteForm):
-    partida = SeguimientoLoteChoiceField(queryset=partidas_para_lote(), label="Seguimiento")
+    partida = SeguimientoLoteChoiceField(queryset=partidas_para_lote(), label="Producto")
     field_order = ["partida", "cantidad_kg"]
 
     def __init__(self, *args, lote, **kwargs):
@@ -422,7 +425,6 @@ class CajaForm(forms.Form):
     peso_neto_kg = forms.DecimalField(
         label="Peso neto real de la caja (kg)", max_digits=10, decimal_places=2,
         min_value=Decimal("0.01"), max_value=PESO_MAXIMO_CAJA_KG,
-        help_text="Ingrese el peso obtenido al pesar la caja terminada.",
         widget=forms.NumberInput(attrs={"step": "0.01"}),
     )
 
@@ -450,7 +452,7 @@ class BaseComposicionCajaFormSet(BaseFormSet):
             vistas.add(pk)
         teorico = sum((datos["cantidad"] * datos["presentacion"].peso_nominal_kg for datos in filas), Decimal("0"))
         if teorico > PESO_MAXIMO_CAJA_KG:
-            raise forms.ValidationError(f"El peso teórico de la composición no puede superar {PESO_MAXIMO_CAJA_KG} kg.")
+            raise forms.ValidationError(f"El peso teórico de la composición no puede superar {formatear_kg(PESO_MAXIMO_CAJA_KG)}.")
 
 
 ComposicionCajaFormSet = formset_factory(
@@ -460,7 +462,7 @@ ComposicionCajaFormSet = formset_factory(
 
 
 class CajaFiltroForm(forms.Form):
-    q = forms.CharField(required=False, max_length=200, label="Buscar por ID de caja, código de lote o especie")
+    q = forms.CharField(required=False, max_length=200, label="Buscar por número de caja, código de lote o especie")
 
 
 class SeleccionarLoteCajaForm(forms.Form):
@@ -469,6 +471,6 @@ class SeleccionarLoteCajaForm(forms.Form):
     def __init__(self, *args, lotes, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["lote"].choices = [("", "Selecciona un lote")] + [
-            (str(lote.pk), f"{lote.codigo_visible} · {lote.especie.nombre} · {lote.disponible_empacar} kg disponibles")
+            (str(lote.pk), f"{lote.codigo_visible} · {lote.especie.nombre} · {formatear_kg(lote.disponible_empacar)} disponibles")
             for lote in lotes
         ]

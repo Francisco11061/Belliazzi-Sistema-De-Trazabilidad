@@ -11,6 +11,8 @@ from apps.inventario.models import BajaCaja, Despacho, DetalleDespacho, Estancia
 from apps.inventario.selectors import cajas_con_inventario, despachos_con_totales, resumen_inventario, totales_stock
 from apps.trazabilidad.models import (Caja, ConsumoLote, DetalleRecepcion, EstanciaPartida,
                                      EventoProceso, LoteProduccion, MermaProceso, PartidaProceso, Pesaje, Recepcion, UnidadFrio)
+from apps.trazabilidad.formato import formatear_duracion, formatear_kg
+from apps.trazabilidad.bodegas import bodega_de_detalle, prefetch_bodega
 from apps.trazabilidad.selectors import lotes_con_empaque
 
 PERIODOS = (("semana", "Semana"), ("mes", "Mes"), ("ano", "Año"))
@@ -122,11 +124,7 @@ def mermas_y_bajas(periodo, especie=None):
 
 
 def _duracion_texto(duracion):
-    segundos = max(0, int(duracion.total_seconds()))
-    if segundos < 60:
-        return "Menos de 1 min"
-    horas, minutos = divmod(segundos // 60, 60)
-    return f"{horas} h {minutos:02d} min"
+    return formatear_duracion(duracion, menos_de_un_minuto="Menos de 1 min")
 
 
 def alertas_frio(ahora, limite=10, especie=None):
@@ -153,13 +151,14 @@ def alertas_frio(ahora, limite=10, especie=None):
             padres = PartidaProceso.objects.filter(partida_padre__isnull=False).values("partida_padre_id")
             abiertas = abiertas.filter(partida__estado="ACTIVA").exclude(partida_id__in=padres)
         total += abiertas.count()
-        for estancia in abiertas.select_related("unidad_frio", relacion).order_by("fecha_hora_ingreso", "pk")[:limite]:
+        extra = ("partida__detalle_recepcion__recepcion", "partida__detalle_recepcion__origen_sernapesca") if tipo == "seguimiento" else ()
+        for estancia in abiertas.select_related("unidad_frio", relacion, *extra).order_by("fecha_hora_ingreso", "pk")[:limite]:
             unidad = estancia.unidad_frio
             duracion = ahora - estancia.fecha_hora_ingreso.astimezone(dt_timezone.utc)
             exceso = duracion - timedelta(seconds=int(unidad.umbral_alerta_horas * 3600))
             if tipo == "seguimiento":
                 nombre_especie = estancia.partida.detalle_recepcion.especie.nombre
-                titulo = f"Seguimiento #{estancia.partida_id}"
+                titulo = estancia.partida.procedencia
                 url = reverse("trazabilidad:detalle_partida", args=[estancia.partida_id])
             else:
                 nombre_especie = estancia.caja.lote_produccion.especie.nombre
@@ -175,7 +174,7 @@ def alertas_frio(ahora, limite=10, especie=None):
 def actividad_reciente(limite=8, especie=None):
     actividades = []
     for recepcion in _especie(Recepcion.objects.all(), "detalles__especie", especie).distinct().order_by("-creado_en", "-pk")[:limite]:
-        actividades.append(dict(fecha=recepcion.creado_en, titulo=f"Recepción #{recepcion.pk} registrada",
+        actividades.append(dict(fecha=recepcion.creado_en, titulo=f"Recepción del {timezone.localtime(recepcion.fecha_hora_recepcion):%d/%m %H:%M} registrada",
                                 url=reverse("trazabilidad:detalle_recepcion", args=[recepcion.pk])))
     for lote in _especie(LoteProduccion.objects.all(), "especie", especie).order_by("-creado_en", "-pk")[:limite]:
         actividades.append(dict(fecha=lote.creado_en, titulo=f"Lote {lote.codigo_visible} creado",
@@ -253,10 +252,10 @@ def recorrido_producto(control, stock, cajas_despachadas, kg_despachados, recibi
     enlace_proceso = situacion["EN_PROCESO"]["url"]
     return [
         dict(clave="recepcion", nombre="Recepción", cifra=recibido["recepciones"], unidad="recepciones", url=reverse("trazabilidad:lista_recepciones"),
-             detalle=f'{recibido["kg"]:.2f} kg en el período'.replace(".", ",")),
+             detalle=f'{formatear_kg(recibido["kg"])} en el período'),
         dict(clave="planta", nombre="En planta y proceso", cifra=total("DISPONIBLE", "EN_MANTENCION", "EN_PROCESO", "EN_CONGELACION", "PENDIENTE_PESAJE"),
-             unidad="seguimientos", url=enlace_proceso, detalle="Disponibles, en cámara, proceso o pesaje"),
-        dict(clave="empaque", nombre="Listos para empaque", cifra=situacion["LISTA_PARA_EMPAQUE"]["cantidad"], unidad="seguimientos",
+             unidad="productos", url=enlace_proceso, detalle="Disponibles, en cámara, proceso o pesaje"),
+        dict(clave="empaque", nombre="Listos para empaque", cifra=situacion["LISTA_PARA_EMPAQUE"]["cantidad"], unidad="productos",
              url=control["empaque_url"], detalle="Esperan armarse en cajas", atencion=bool(situacion["LISTA_PARA_EMPAQUE"]["cantidad"])),
         dict(clave="almacen", nombre="Almacenadas", cifra=stock["cajas"], unidad="cajas", url=control["stock_url"],
              detalle="Stock en cámaras" if stock["cajas"] else "Sin cajas almacenadas"),
@@ -346,7 +345,7 @@ def _rango_reporte(queryset, campo, inicio, fin, fecha_sin_hora=False):
 def _abastecimiento_reporte(inicio, fin):
     return _rango_reporte(DetalleRecepcion.objects.select_related(
         "recepcion__registrado_por", "origen_sernapesca", "especie"
-    ), "recepcion__fecha_hora_recepcion", inicio, fin).order_by("recepcion__fecha_hora_recepcion", "recepcion_id", "pk")
+    ).prefetch_related(*prefetch_bodega()), "recepcion__fecha_hora_recepcion", inicio, fin).order_by("recepcion__fecha_hora_recepcion", "recepcion_id", "pk")
 
 
 def _produccion_reporte(inicio, fin):
@@ -355,7 +354,7 @@ def _produccion_reporte(inicio, fin):
 
 def _destino_reporte(inicio, fin):
     return _rango_reporte(DetalleDespacho.objects.select_related(
-        "despacho__registrado_por", "caja__lote_produccion__especie"
+        "despacho__registrado_por", "caja__lote_produccion__especie", "caja__lote_produccion__ruta_proceso"
     ), "despacho__fecha_hora_despacho", inicio, fin).order_by("despacho__fecha_hora_despacho", "despacho_id", "caja_id")
 
 
@@ -398,24 +397,62 @@ def _folios_reporte(aportes):
     )
 
 
+TONELADA_KG = Decimal("1000")
+
+
+def _toneladas(kg):
+    """Kilos a toneladas con tres decimales, como se declaran en Sernapesca."""
+    return (kg / TONELADA_KG).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+
+
+def _porcentaje_diferencia(recibido, origen):
+    if not origen:
+        return None
+    return ((recibido - origen) * 100 / origen).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+
+
 def obtener_abastecimiento_reporte(inicio, fin):
     filas = []
     for detalle in _abastecimiento_reporte(inicio, fin):
         recepcion, origen = detalle.recepcion, detalle.origen_sernapesca
         filas.append(dict(recepcion=recepcion.pk, fecha=recepcion.fecha_hora_recepcion, folio=origen.folio_origen,
                           tipo_origen=origen.tipo_origen, agente=origen.codigo_agente, proveedor=origen.proveedor,
-                          especie=detalle.especie.nombre, peso_origen=detalle.peso_origen_kg,
-                          peso_recibido=detalle.peso_recepcion_kg,
+                          codigo_recurso=detalle.codigo_recurso_recibido, especie=detalle.especie.nombre,
+                          fecha_desembarque=origen.fecha_desembarque,
+                          toneladas_origen=_toneladas(detalle.peso_origen_kg),
+                          toneladas_aceptadas=_toneladas(detalle.peso_recepcion_kg),
+                          porcentaje_diferencia=_porcentaje_diferencia(detalle.peso_recepcion_kg, detalle.peso_origen_kg),
+                          bodega=bodega_de_detalle(detalle).nombre,
+                          peso_origen=detalle.peso_origen_kg, peso_recibido=detalle.peso_recepcion_kg,
                           diferencia=detalle.peso_recepcion_kg - detalle.peso_origen_kg,
                           usuario=_usuario_reporte(recepcion.registrado_por), observaciones=recepcion.observaciones))
     return filas
 
 
+def _producto_lote(lote):
+    return lote.producto_declarado or dict(linea="", tipo_producto="", presentacion="", tipo_presentacion="", codigo_producto="")
+
+
+def _bodega_lote(lote):
+    """Primera bodega documentada por caja, o la predeterminada al crear el lote."""
+    nombres = set()
+    for caja in lote.cajas.all():
+        estancias = [e for e in caja.estancias_reporte if e.bodega_al_ingresar]
+        if estancias:
+            nombres.add(estancias[0].bodega_al_ingresar)
+    if nombres:
+        return "; ".join(sorted(nombres))
+    return lote.bodega_al_crear
+
+
 def obtener_produccion_reporte(inicio, fin):
+    from apps.inventario.models import EstanciaCaja
     sin_peso = Caja.objects.filter(lote_produccion_id=OuterRef("pk"), peso_neto_kg__isnull=True).order_by().values(
         "lote_produccion_id").annotate(n=Count("pk")).values("n")
-    lotes = _produccion_reporte(inicio, fin).annotate(cajas_sin_peso=Coalesce(Subquery(sin_peso), Value(0))).prefetch_related(
-        Prefetch("consumos", queryset=_aportes_reporte(referencias=True), to_attr="aportes_reporte")
+    lotes = _produccion_reporte(inicio, fin).select_related("ruta_proceso").annotate(
+        cajas_sin_peso=Coalesce(Subquery(sin_peso), Value(0))).prefetch_related(
+        Prefetch("consumos", queryset=_aportes_reporte(referencias=True), to_attr="aportes_reporte"),
+        Prefetch("cajas__estancias_inventario", to_attr="estancias_reporte", queryset=EstanciaCaja.objects.order_by("fecha_hora_ingreso", "pk")),
     )
     filas = []
     for lote in lotes:
@@ -436,8 +473,14 @@ def obtener_produccion_reporte(inicio, fin):
             notas.append("Sin peso postproceso: seguimientos " + ", ".join(sin_pesaje) + ".")
         if ambiguos:
             notas.append("Pesajes postproceso ambiguos excluidos: seguimientos " + ", ".join(ambiguos) + ".")
+        elaborado = lote.total_asignado - (lote.merma_cierre_kg or Decimal("0"))
         filas.append(dict(fecha=lote.fecha_elaboracion, lote=lote.codigo_lote, folio=_folios_reporte(aportes),
-                          especie=lote.especie.nombre, ruta=lote.ruta_proceso.nombre if lote.ruta_proceso else "",
+                          especie=lote.especie.nombre, **_producto_lote(lote),
+                          toneladas=_toneladas(elaborado), bodega=_bodega_lote(lote),
+                          codigo_recurso=lote.codigo_recurso_lote,
+                          toneladas_materia_prima=_toneladas(sum((p.cantidad_inicial_kg for p in partidas.values()),
+                                                                 Decimal("0"))) if partidas else None,
+                          ruta=lote.ruta_proceso.nombre if lote.ruta_proceso else "",
                           seguimientos=", ".join(str(pk) for pk in partidas),
                           postproceso=sum(pesos, Decimal("0.00")) if pesos else None,
                           asignado=lote.total_asignado, merma=mermas["MERMA"] if partidas else None,
@@ -461,7 +504,9 @@ def obtener_destino_reporte(inicio, fin):
                           rut=despacho.rut_destinatario, pais=despacho.pais_destino,
                           tipo_documento=despacho.tipo_documento, numero_documento=despacho.numero_documento,
                           fecha_documento=despacho.fecha_documento, caja=caja.pk, lote=lote.codigo_lote,
-                          especie=lote.especie.nombre, peso=caja.peso_neto_kg,
+                          especie=lote.especie.nombre, **_producto_lote(lote),
+                          toneladas=_toneladas(caja.peso_neto_kg) if caja.peso_neto_kg is not None else None,
+                          peso=caja.peso_neto_kg,
                           folio=_folios_reporte(lote.aportes_reporte), usuario=_usuario_reporte(despacho.registrado_por),
                           observaciones=despacho.observaciones))
     return filas

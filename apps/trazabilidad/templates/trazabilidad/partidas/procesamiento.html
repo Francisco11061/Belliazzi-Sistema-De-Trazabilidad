@@ -7,12 +7,12 @@
     <header>
 
         <h1 class="mt-4 text-2xl font-semibold md:text-3xl">Procesamiento de {{ partida.detalle_recepcion.especie.nombre }}</h1>
-        <p class="mt-2 text-sm text-slate-600">Seguimiento #{{ partida.pk }} · {{ partida.cantidad_inicial_kg|floatformat:2 }} kg</p>
+        <p class="mt-2 text-sm text-slate-600">{{ partida.nombre_corto }} · {% procedencia partida %}</p>
     </header>
     <section aria-label="Resumen de procesamiento" class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
         <dl class="grid gap-5 text-sm sm:grid-cols-2 lg:grid-cols-3">
             <div><dt class="text-slate-600">Especie</dt><dd class="mt-1 font-medium">{{ partida.detalle_recepcion.especie.nombre }}</dd></div>
-            <div><dt class="text-slate-600">Cantidad</dt><dd class="mt-1 font-medium">{{ partida.cantidad_inicial_kg|floatformat:2 }} kg</dd></div>
+            <div><dt class="text-slate-600">Cantidad</dt><dd class="mt-1 font-medium">{{ partida.cantidad_inicial_kg|num }} kg</dd></div>
             <div><dt class="text-slate-600">Recepción de origen</dt><dd class="mt-1 font-medium">#{{ partida.detalle_recepcion.recepcion_id }}</dd></div>
             <div><dt class="text-slate-600">Ruta seleccionada</dt><dd class="mt-1 font-medium">{{ partida.ruta_proceso.nombre|default:"Sin ruta asignada" }}</dd></div>
             <div><dt class="text-slate-600">Situación</dt><dd class="mt-1 font-medium text-cyan-800">{% include "components/_badge.html" with estado=partida.situacion etiqueta=partida.situacion_visible only %}</dd></div>
@@ -23,7 +23,7 @@
     {% if puede_asignar_ruta %}
     <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
         <h2 class="text-lg font-semibold">Seleccionar ruta</h2>
-        <p class="mt-2 text-sm leading-6 text-slate-600">Selecciona una ruta antes de comenzar las etapas.</p>
+        <p class="mt-2 text-sm leading-6 text-slate-600">Elige una ruta para empezar.</p>
         <form method="post" data-loading-text="Guardando…" class="mt-5 space-y-5 [&_select]:w-full [&_select]:min-w-0 [&_select]:max-w-full [&_select]:rounded-lg [&_select]:border-slate-300 [&_select:focus]:border-cyan-600 [&_select:focus]:ring-cyan-600">
             {% csrf_token %}{% resumen_errores %}
             {% if form.non_field_errors %}<div role="alert" class="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">{{ form.non_field_errors }}</div>{% endif %}
@@ -53,6 +53,11 @@
                 </div>
                 {% if fila.puede_iniciar %}
                 <form method="post" data-loading-text="Guardando…" action="{% url 'trazabilidad:iniciar_etapa' partida.pk fila.etapa.pk %}" class="mt-4">{% csrf_token %}{% resumen_errores %}<button type="submit" class="w-full rounded-lg bg-cyan-700 px-4 py-3 text-sm font-semibold text-white hover:bg-cyan-800 sm:w-auto">Iniciar etapa<span class="sr-only"> {{ fila.etapa.tipo_proceso.nombre }}</span></button></form>
+                {% elif fila.puede_finalizar and fila.siguiente %}
+                <div class="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
+                    <form method="post" data-loading-text="Guardando…" action="{% url 'trazabilidad:finalizar_y_seguir' partida.pk fila.etapa.pk %}">{% csrf_token %}{% resumen_errores %}<button type="submit" class="w-full rounded-lg bg-cyan-700 px-4 py-3 text-sm font-semibold text-white hover:bg-cyan-800 sm:w-auto">Terminar y empezar {{ fila.siguiente.tipo_proceso.nombre|lower }}</button></form>
+                    <form method="post" data-loading-text="Guardando…" action="{% url 'trazabilidad:finalizar_etapa' partida.pk fila.etapa.pk %}">{% csrf_token %}<button type="submit" class="w-full rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 sm:w-auto">Solo terminar<span class="sr-only"> {{ fila.etapa.tipo_proceso.nombre }}</span></button></form>
+                </div>
                 {% elif fila.puede_finalizar %}
                 <form method="post" data-loading-text="Guardando…" action="{% url 'trazabilidad:finalizar_etapa' partida.pk fila.etapa.pk %}" class="mt-4">{% csrf_token %}{% resumen_errores %}<button type="submit" class="w-full rounded-lg bg-cyan-700 px-4 py-3 text-sm font-semibold text-white hover:bg-cyan-800 sm:w-auto">Finalizar etapa<span class="sr-only"> {{ fila.etapa.tipo_proceso.nombre }}</span></button></form>
                 {% endif %}
@@ -61,7 +66,7 @@
         </ol>
         {% if puede_enviar_tunel %}
         <div class="mt-6 rounded-xl border border-cyan-100 bg-cyan-50 p-4">
-            <p class="text-sm leading-6 text-cyan-800">Procesamiento completo; listo para ingresar al túnel.</p>
+            <p class="text-sm leading-6 text-cyan-800">Listo para el túnel.</p>
             <a href="{% url 'trazabilidad:enviar_partida_tunel' partida.pk %}" class="mt-4 inline-flex w-full items-center justify-center rounded-lg bg-cyan-700 px-5 py-3 text-center text-sm font-semibold text-white hover:bg-cyan-800 sm:w-auto">Enviar a túnel de congelado</a>
         </div>
         {% endif %}

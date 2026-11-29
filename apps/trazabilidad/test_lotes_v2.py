@@ -58,17 +58,19 @@ class LotesV2Tests(DatosLotes, TestCase):
 
     def test_codigo_automatico_17_digitos_ejemplo_exacto(self):
         lote = self.nuevo()
-        self.assertEqual(lote.codigo_lote, "38343010128092026")
-        self.assertEqual(lote.codigo_visible, "38343 0101 28092026")
+        self.assertEqual(lote.codigo_lote, "34301010128092026")
+        self.assertEqual(lote.codigo_visible, "343 01 01 01 28092026")
         self.assertEqual(len(lote.codigo_lote), 17)
         self.assertTrue(lote.codigo_lote.isascii() and lote.codigo_lote.isdigit())
 
     def test_presentacion_historica_no_se_reinterpreta(self):
-        for codigo in ("TEST-MER-280926-A", "12345", "X8343010128092026", "38343 0101 28092026"):
+        for codigo in ("TEST-MER-280926-A", "12345", "X8343010128092026", "343 01 01 01 28092026"):
             self.assertEqual(presentar_codigo_lote(codigo), codigo)
+        self.assertEqual(presentar_codigo_lote("38343010128092026", LoteProduccion.FORMATO_ANTIGUO), "38343 0101 28092026")
+        self.assertEqual(presentar_codigo_lote("34301010128092026"), "343 01 01 01 28092026")
 
     def test_segmentos_folio_y_no_modifica_original(self):
-        for folio, segmento in (("38343", "38343"), ("FOLIO-38343", "38343"), ("123", "00123"), ("ABC123", "00123"), ("1234567", "34567")):
+        for folio, segmento in (("38343", "343"), ("FOLIO-38343", "343"), ("12", "012"), ("ABC123", "123"), ("1234567", "567")):
             with self.subTest(folio=folio):
                 self.assertEqual(segmento_folio(folio), segmento)
                 self.origen.folio_origen = folio
@@ -88,7 +90,7 @@ class LotesV2Tests(DatosLotes, TestCase):
 
     def test_correlativos_01_02_03_misma_combinacion(self):
         lotes = [self.nuevo(cantidad_kg=Decimal("10")) for _ in range(3)]
-        self.assertEqual([l.codigo_lote for l in lotes], [f"3834301{n:02d}28092026" for n in (1, 2, 3)])
+        self.assertEqual([l.codigo_lote for l in lotes], [f"3430101{n:02d}28092026" for n in (1, 2, 3)])
         self.assertEqual(self.disponible(), Decimal("100"))
 
     def test_correlativo_por_prefijo_visible_no_por_entidad_origen(self):
@@ -98,20 +100,20 @@ class LotesV2Tests(DatosLotes, TestCase):
         origen.folio_origen = "OTRO-9938343"
         origen.save()
         lote = self.nuevo(partida=otra, cantidad_kg=Decimal("10"))
-        self.assertEqual(lote.codigo_lote, "38343010228092026")
+        self.assertEqual(lote.codigo_lote, "34301010228092026")
 
     def test_fecha_y_especie_separan_correlativo(self):
         self.nuevo(cantidad_kg=Decimal("10"))
         otro_dia = self.crear_lote(fecha_elaboracion=date(2026, 9, 29), cantidad_kg=Decimal("10"))
-        self.assertEqual(otro_dia.codigo_lote, "38343010129092026")
+        self.assertEqual(otro_dia.codigo_lote, "34301010129092026")
         self.otra_especie.codigo_lote = "02"
         self.otra_especie.save()
         otra = self.otra_lista(especie=self.otra_especie, ruta=self.crear_ruta(especie=self.otra_especie))
-        self.assertEqual(self.nuevo(partida=otra, cantidad_kg=Decimal("10")).codigo_lote, "38343020128092026")
+        self.assertEqual(self.nuevo(partida=otra, cantidad_kg=Decimal("10")).codigo_lote, "34302010128092026")
 
     def test_correlativo_99_agotado_error_controlado(self):
         LoteProduccion.objects.bulk_create([
-            LoteProduccion(codigo_lote=f"3834301{n:02d}28092026", especie=self.especie, ruta_proceso=self.ruta,
+            LoteProduccion(codigo_lote=f"3430101{n:02d}28092026", especie=self.especie, ruta_proceso=self.ruta,
                            fecha_elaboracion=date(2026, 9, 28), registrado_por=self.usuario)
             for n in range(1, 100)
         ])
@@ -121,9 +123,18 @@ class LotesV2Tests(DatosLotes, TestCase):
         self.assertFalse(ConsumoLote.objects.exists())
 
     def test_codigo_historico_ocupado_cuenta_aunque_no_tenga_origen(self):
-        LoteProduccion.objects.create(codigo_lote="38343010128092026", especie=self.especie,
+        LoteProduccion.objects.create(codigo_lote="34301010128092026", especie=self.especie,
                                      fecha_elaboracion=date(2020, 1, 1), registrado_por=self.usuario)
-        self.assertEqual(self.nuevo().codigo_lote, "38343010228092026")
+        self.assertEqual(self.nuevo().codigo_lote, "34301010228092026")
+
+    def test_la_ruta_va_en_el_codigo_y_separa_el_correlativo(self):
+        self.nuevo(cantidad_kg=Decimal("10"))
+        otra_ruta = self.crear_ruta(nombre="Entera")
+        self.assertEqual((self.ruta.codigo_lote, otra_ruta.codigo_lote), ("01", "02"))
+        otra = self.otra_lista(ruta=otra_ruta)
+        lote = self.nuevo(partida=otra, cantidad_kg=Decimal("10"))
+        self.assertEqual(lote.codigo_lote, "34301020128092026")
+        self.assertEqual(lote.codigo_visible, "343 01 02 01 28092026")
 
     def test_varios_seguimientos_misma_entidad_origen_permitidos(self):
         lote = self.nuevo(cantidad_kg=Decimal("70"))
@@ -161,7 +172,7 @@ class LotesV2Tests(DatosLotes, TestCase):
         self.client.force_login(self.jefe)
         respuesta = self.client.get(self.url_lote("detalle_lote", lote.pk))
         self.assertContains(respuesta, "TEST-MER-280926-A")
-        self.assertContains(respuesta, "Revisa la ruta y el origen antes de agregar producto.")
+        self.assertNotContains(respuesta, "Agregar producto</a>")
         self.assertNotContains(respuesta, ">Agregar producto</a>")
         self.assertEqual(lote.consumos.count(), 2)
 
@@ -179,10 +190,10 @@ class LotesV2Tests(DatosLotes, TestCase):
         self.assertEqual(respuesta.context["form"]["cantidad_kg"].value(), Decimal("130"))
         self.assertNotContains(respuesta, 'name="codigo"')
         self.assertContains(respuesta, "38343")
-        self.assertContains(respuesta, "Se generará automáticamente")
+        self.assertContains(respuesta, "Automático.")
         datos = self.datos_form(cantidad="100") | {"fecha_elaboracion": "2026-09-28", "codigo": "MANIPULADO"}
         self.assertEqual(self.client.post(url, datos).status_code, 302)
-        self.assertEqual(LoteProduccion.objects.get().codigo_lote, "38343010128092026")
+        self.assertEqual(LoteProduccion.objects.get().codigo_lote, "34301010128092026")
         self.assertEqual(self.client.get(url).context["form"]["cantidad_kg"].value(), Decimal("30"))
         datos.pop("codigo")
         datos["cantidad_kg"] = "30"
@@ -197,7 +208,7 @@ class LotesV2Tests(DatosLotes, TestCase):
         identificador = caja.identificador_qr
         self.client.force_login(self.jefe)
         for url in (self.url_lote("detalle_caja", caja.pk), reverse("producto_terminado:consulta_caja_qr", args=[identificador])):
-            self.assertContains(self.client.get(url), "38343 0101 28092026")
+            self.assertContains(self.client.get(url), "343 01 01 01 28092026")
         respuesta = self.client.get(reverse("producto_terminado:consulta_caja_qr", args=[identificador]))
         self.assertContains(respuesta, "38343")
         self.assertContains(respuesta, f"Seguimiento #{self.partida.pk}")
@@ -228,7 +239,7 @@ class ConcurrenciaCodigoV2Tests(DatosLotes, TransactionTestCase):
                 connections.close_all()
         with ThreadPoolExecutor(max_workers=2) as pool:
             codigos = list(pool.map(ejecutar, [self.partida.pk, otra.pk]))
-        self.assertCountEqual(codigos, ["38343010128092026", "38343010228092026"])
+        self.assertCountEqual(codigos, ["34301010128092026", "34301010228092026"])
         self.assertEqual(ConsumoLote.objects.count(), 2)
 
 
@@ -246,6 +257,16 @@ class MigracionEspeciesV2Tests(DatosCajas, TransactionTestCase):
             self.assertEqual(list(Especie.objects.order_by("pk").values_list("pk", flat=True)), ids)
             self.assertEqual(list(Especie.objects.order_by("pk").values_list("codigo_lote", flat=True)), [f"{n:02d}" for n in range(1,len(ids)+1)])
             for m in modelos:
-                self.assertEqual(list(m.objects.order_by("pk").values()), antes[m])
+                despues = list(m.objects.order_by("pk").values())
+                if m is LoteProduccion:
+                    # Los lotes que ya existían al migrar conservan su código y quedan con el formato antiguo.
+                    self.assertEqual({fila.pop("formato_codigo") for fila in despues}, {LoteProduccion.FORMATO_ANTIGUO})
+                    for fila in antes[m]:
+                        fila.pop("formato_codigo")
+                        # Al volver desde 0011, 0017 crea esta bodega y 0023 la fija en el lote.
+                        fila["bodega_al_crear"] = "Almacenamiento"
+                        # La migración 0021 clasifica la ruta histórica que contiene FILETEO.
+                        fila["producto_declarado"]["presentacion"] = "FILETE"
+                self.assertEqual(despues, antes[m])
         finally:
             MigrationExecutor(connection).migrate(actual)

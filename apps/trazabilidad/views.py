@@ -1,9 +1,12 @@
+from django.utils.http import url_has_allowed_host_and_scheme
+from collections import Counter
+from decimal import Decimal
 from datetime import datetime, time
 
 from django.contrib import messages
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
-from django.db.models import Count, Q
+from django.db.models import Count, Max, Q
 from django.http import HttpResponse
 from django.views.decorators.cache import never_cache
 from django.shortcuts import get_object_or_404, redirect, render
@@ -16,6 +19,10 @@ from config.errores import respuesta_error
 from .forms import EspecieRecibidaFormSet, OrigenRecepcionForm, RecepcionFiltroForm, RecepcionForm
 from .models import Correccion, EtapaRutaProceso, OrigenSernapesca, PartidaProceso, Recepcion
 from .services import registrar_recepcion, corregir_recepcion as corregir_recepcion_service
+from .bodegas import bodega_de_detalle, prefetch_bodega
+from .constantes import ETIQUETAS_CAMPOS_RECEPCION
+from .permisos_correccion import puede_corregir
+from .formato import formatear_kg, formatear_valor_correccion
 from .forms import EspecieCorreccionFormSet, MotivoCorreccionForm, RecepcionCorreccionForm
 from .forms import CantidadPartidaForm, EnviarMantencionForm, PartidaFiltroForm
 from .selectors import partidas_con_situacion, presentar_partida, recepcion_con_actividad
@@ -23,18 +30,18 @@ from .services import enviar_a_mantencion, iniciar_procesamiento, retirar_de_man
 from .forms import IniciarProcesamientoForm, RutaPartidaForm, TunelPartidaForm
 from .selectors import resumen_procesamiento
 from .services import (
-    asignar_ruta_proceso, enviar_a_tunel, finalizar_etapa_proceso,
+    asignar_ruta_proceso, enviar_a_tunel, finalizar_etapa_proceso, finalizar_y_seguir,
     iniciar_etapa_proceso, retirar_de_tunel,
 )
 from .forms import PesoPostprocesoForm, MermaProcesoForm
 from .forms import CrearLoteForm, AgregarConsumoLoteForm, LoteFiltroForm
 from .selectors import partidas_con_disponibilidad, puede_asignar_lote, lotes_con_totales
 from .seguimiento_operativo import CATEGORIAS, seguimientos_operativos
-from .services import crear_lote_produccion, agregar_consumo_lote
+from .services import crear_lote_produccion, agregar_consumo_lote, dar_por_terminada_partida, dar_por_terminado_lote
 from .forms import ComposicionCajaFormSet, CajaFiltroForm, CajaForm, SeleccionarLoteCajaForm
-from .constantes import CAMPOS_EMBARCACION, ORIGEN_EMBARCACION, PESO_MAXIMO_CAJA_KG
-from .models import PresentacionBolsa
-from .selectors import lotes_con_empaque, cajas_con_peso, puede_crear_caja
+from .constantes import CAMPOS_EMBARCACION, ORIGEN_COMERCIALIZADORA, ORIGEN_EMBARCACION, PESO_MAXIMO_CAJA_KG
+from .models import LoteProduccion, PresentacionBolsa
+from .selectors import lotes_con_empaque, cajas_con_peso, puede_crear_caja, puede_terminar_lote, puede_terminar_partida
 from .selectors import cajas_con_trazabilidad
 from .selectors import origen_unico_lote
 from .models import Caja
@@ -87,6 +94,12 @@ def lista_recepciones(request):
 
     recepciones = recepciones.distinct().order_by("-fecha_hora_recepcion", "-pk")
     page_obj = Paginator(recepciones, 10).get_page(request.GET.get("page"))
+    for recepcion in page_obj.object_list:
+        detalles = list(recepcion.detalles.all())
+        recepcion.proveedores = ", ".join(dict.fromkeys(
+            d.origen_sernapesca.proveedor for d in detalles if d.origen_sernapesca.proveedor)) or "Sin proveedor registrado"
+        recepcion.especies = ", ".join(dict.fromkeys(d.especie.nombre for d in detalles))
+        recepcion.kg_recibidos = sum((d.peso_recepcion_kg for d in detalles), Decimal("0"))
     parametros = request.GET.copy()
     parametros.pop("page", None)
 
@@ -110,12 +123,32 @@ def lista_recepciones(request):
 
 
 def _contexto_origen_recepcion():
-    embarcaciones = OrigenSernapesca.objects.filter(
-        tipo_origen=ORIGEN_EMBARCACION, detalles_recepcion__isnull=False,
-    ).exclude(nombre_embarcacion="").order_by("nombre_embarcacion").values(
-        "nombre_embarcacion", "matricula_embarcacion", "rpa_embarcacion",
-    ).distinct()
-    return {"tipo_embarcacion": ORIGEN_EMBARCACION, "embarcaciones_guardadas": list(embarcaciones)}
+    """Barcos y proveedores ya usados, con los datos de su última recepción, para completar el formulario."""
+    filas = OrigenSernapesca.objects.filter(
+        tipo_origen__in=[ORIGEN_EMBARCACION, ORIGEN_COMERCIALIZADORA], detalles_recepcion__isnull=False,
+    ).annotate(ultima=Max("detalles_recepcion__recepcion__fecha_hora_recepcion")).order_by("-ultima", "-pk").values(
+        "tipo_origen", "nombre_embarcacion", "matricula_embarcacion", "rpa_embarcacion",
+        "caleta_desembarque", "codigo_agente", "proveedor", "ultima",
+    )
+    barcos, proveedores = {}, {}
+    for fila in filas:  # De la más reciente a la más antigua: la primera de cada barco o proveedor manda.
+        fecha = timezone.localtime(fila["ultima"]).date().isoformat()
+        if fila["tipo_origen"] == ORIGEN_EMBARCACION and fila["nombre_embarcacion"].strip():
+            clave = (fila["nombre_embarcacion"].strip().lower(), fila["matricula_embarcacion"], fila["rpa_embarcacion"])
+            barcos.setdefault(clave, {
+                "nombre_embarcacion": fila["nombre_embarcacion"], "matricula_embarcacion": fila["matricula_embarcacion"],
+                "rpa_embarcacion": fila["rpa_embarcacion"], "caleta_desembarque": fila["caleta_desembarque"],
+                "codigo_agente": fila["codigo_agente"], "fecha": fecha,
+            })
+        elif fila["tipo_origen"] == ORIGEN_COMERCIALIZADORA and fila["proveedor"].strip():
+            proveedores.setdefault(fila["proveedor"].strip().lower(), {
+                "proveedor": fila["proveedor"], "codigo_agente": fila["codigo_agente"], "fecha": fecha,
+            })
+    return {
+        "tipo_embarcacion": ORIGEN_EMBARCACION,
+        "embarcaciones_guardadas": sorted(barcos.values(), key=lambda b: b["nombre_embarcacion"].lower()),
+        "proveedores_guardados": sorted(proveedores.values(), key=lambda p: p["proveedor"].lower()),
+    }
 
 
 @jefe_o_encargada_requerido
@@ -148,11 +181,11 @@ def nueva_recepcion(request):
             except ValidationError as error:
                 form.add_error(None, error.messages)
             else:
-                messages.success(request, "Recepción registrada correctamente.")
+                messages.success(request, "Recepción registrada.")
                 return redirect("trazabilidad:detalle_recepcion", pk=recepcion.pk)
     else:
         form = RecepcionForm(initial={"fecha_hora_recepcion": timezone.localtime()})
-        origen = OrigenRecepcionForm()
+        origen = OrigenRecepcionForm(initial={"fecha_desembarque": timezone.localdate()})
         especies = EspecieRecibidaFormSet(prefix="especies")
 
     return render(
@@ -168,11 +201,14 @@ def detalle_recepcion(request, pk):
         Recepcion.objects.select_related("registrado_por").prefetch_related(
             "detalles__especie",
             "detalles__origen_sernapesca",
+            *prefetch_bodega("detalles__"),
         ),
         pk=pk,
     )
     # Use the prefetched details; preserve all origins on historical receptions.
     detalles = list(recepcion.detalles.all())
+    for detalle in detalles:
+        detalle.bodega_calculada = bodega_de_detalle(detalle)
     origenes = list({
         detalle.origen_sernapesca_id: detalle.origen_sernapesca
         for detalle in detalles
@@ -182,29 +218,24 @@ def detalle_recepcion(request, pk):
         | Q(entidad_afectada="OrigenSernapesca", identificador_registro__in=[str(o.pk) for o in origenes])
         | Q(entidad_afectada="DetalleRecepcion", identificador_registro__in=[str(d.pk) for d in detalles])
     ).select_related("usuario").order_by("-fecha_hora", "-pk")
-    etiquetas = {
-        "fecha_hora_recepcion": "Fecha y hora de recepción", "observaciones": "Observaciones",
-        "folio_origen": "Folio de origen Sernapesca", "tipo_origen": "Tipo de origen",
-        "codigo_agente": "Código agente de origen", "proveedor": "Proveedor", "especie": "Especie",
-        "nombre_embarcacion": "Nombre de la embarcación", "matricula_embarcacion": "Matrícula",
-        "rpa_embarcacion": "RPA de la embarcación", "caleta_desembarque": "Caleta de desembarque",
-        "fecha_desembarque": "Fecha de desembarque",
-        "peso_origen_kg": "Peso de origen", "peso_recepcion_kg": "Peso en recepción",
-    }
     for entrada in historial:
-        entrada.campo_visible = etiquetas.get(entrada.campo, "Campo corregido")
+        entrada.campo_visible = ETIQUETAS_CAMPOS_RECEPCION.get(entrada.campo, "Campo corregido")
+        entrada.anterior_visible = formatear_valor_correccion(entrada.campo, entrada.valor_anterior)
+        entrada.nuevo_visible = formatear_valor_correccion(entrada.campo, entrada.valor_nuevo)
     return render(
         request,
         "trazabilidad/recepciones/detalle.html",
-        {"recepcion": recepcion, "origenes": origenes, "historial": historial},
+        {"recepcion": recepcion, "detalles": detalles, "origenes": origenes, "historial": historial},
     )
 
 
-@jefe_requerido
+@jefe_o_encargada_requerido
 def corregir_recepcion(request, pk):
     recepcion = get_object_or_404(
         Recepcion.objects.prefetch_related("detalles__especie", "detalles__origen_sernapesca"), pk=pk,
     )
+    if not puede_corregir(request.user, recepcion.registrado_por_id, recepcion.creado_en):
+        raise PermissionDenied
     detalles = sorted(recepcion.detalles.all(), key=lambda detalle: detalle.pk)
     origenes = {detalle.origen_sernapesca_id for detalle in detalles}
     if len(origenes) != 1:
@@ -250,7 +281,7 @@ def corregir_recepcion(request, pk):
             except ValidationError as error:
                 form.add_error(None, error.messages)
             else:
-                messages.success(request, "Recepción corregida correctamente.")
+                messages.success(request, "Recepción corregida.")
                 return redirect("trazabilidad:detalle_recepcion", pk=recepcion.pk)
     return render(request, "trazabilidad/recepciones/corregir.html", {
         "recepcion": recepcion, "form": form, "origen": origen, "especies": especies,
@@ -271,9 +302,15 @@ def lista_partidas(request):
     partidas = seguimientos_operativos()
     filtro = PartidaFiltroForm(request.GET)
     if filtro.is_valid():
-        if filtro.cleaned_data["q"]:
-            numero = filtro.cleaned_data["q"]
-            partidas = partidas.filter(Q(pk=numero) | Q(detalle_recepcion__recepcion_id=numero))
+        texto = filtro.cleaned_data["q"].strip()
+        if texto:
+            busqueda = (Q(detalle_recepcion__especie__nombre__icontains=texto)
+                        | Q(detalle_recepcion__origen_sernapesca__proveedor__icontains=texto)
+                        | Q(detalle_recepcion__origen_sernapesca__folio_origen__icontains=texto))
+            if texto.isdecimal() and len(texto) < 19:
+                # Quien conoce el número interno puede seguir usándolo.
+                busqueda |= Q(pk=int(texto)) | Q(detalle_recepcion__recepcion_id=int(texto))
+            partidas = partidas.filter(busqueda)
         for campo, lookup in (
             ("partida", "pk"), ("recepcion", "detalle_recepcion__recepcion_id"),
             ("especie", "detalle_recepcion__especie"), ("situacion", "situacion"),
@@ -282,7 +319,11 @@ def lista_partidas(request):
                 partidas = partidas.filter(**{lookup: filtro.cleaned_data[campo]})
     else:
         partidas = partidas.none()
-    cantidades = dict(partidas.order_by().values_list("categoria_operativa").annotate(total=Count("pk")))
+    # Contar en Python sobre las activas: agrupar o filtrar por estas anotaciones en SQL es muy lento.
+    # Una partida dividida, consumida o cerrada siempre está en el historial.
+    cantidades = Counter(partidas.filter(estado=PartidaProceso.Estado.ACTIVA).order_by()
+                         .values_list("categoria_operativa", flat=True))
+    cantidades["historial"] += partidas.exclude(estado=PartidaProceso.Estado.ACTIVA).count()
     categorias = []
     for codigo, nombre in CATEGORIAS:
         parametros = request.GET.copy()
@@ -293,7 +334,10 @@ def lista_partidas(request):
     seleccion = partidas.filter(estado="ACTIVA", tiene_hijas=False) if categoria == "todos" else partidas.filter(categoria_operativa=categoria)
     if categoria == "todos":
         categorias.append({"codigo": "todos", "nombre": "Situación actual", "cantidad": seleccion.count(), "url": "?" + request.GET.urlencode(), "activa": True})
-    pagina = Paginator(seleccion, 10).get_page(request.GET.get("page"))
+    paginador = Paginator(seleccion, 10)
+    if categoria != "todos":
+        paginador.count = cantidades.get(categoria, 0)  # Ya contado arriba; evita otro COUNT lento.
+    pagina = paginador.get_page(request.GET.get("page"))
     pagina.object_list = [presentar_partida(p) for p in pagina.object_list]
     for partida in pagina.object_list:
         partida.puede_asignar_lote = puede_asignar_lote(partida)
@@ -326,14 +370,29 @@ def lista_partidas(request):
 @personal_operativo_requerido
 def detalle_partida(request, pk):
     partida = presentar_partida(get_object_or_404(partidas_con_disponibilidad(), pk=pk))
+    if partida.situacion == "LISTA_PARA_EMPAQUE" and partida.tiene_consumos and partida.disponible_lote_kg == 0:
+        partida.situacion_visible = "Asignado por completo"
+    estancias = list(partida.estancias_frio.select_related("unidad_frio", "ingresado_por", "retirado_por").order_by("fecha_hora_ingreso", "pk"))
+    eventos = list(partida.eventos.select_related("tipo_proceso", "iniciado_por", "finalizado_por").order_by("fecha_hora_inicio", "pk"))
+    # Una sola línea de tiempo: proceso, etapas y frío en el orden en que ocurrieron.
+    actividad = sorted([("evento", e.fecha_hora_inicio, e) for e in eventos]
+                       + [("frio", e.fecha_hora_ingreso, e) for e in estancias], key=lambda item: item[1])
+    padre = None
+    if partida.partida_padre_id:
+        padre = PartidaProceso.objects.select_related(
+            "detalle_recepcion__especie", "detalle_recepcion__recepcion", "detalle_recepcion__origen_sernapesca",
+        ).get(pk=partida.partida_padre_id)
     return render(request, "trazabilidad/partidas/detalle.html", {
         "partida": partida,
         **resumen_pesajes_mermas(partida),
         "puede_asignar_lote": puede_asignar_lote(partida),
+        "puede_terminar": puede_terminar_partida(partida),
         "consumos_lotes": partida.consumos_lote.select_related("lote_produccion").order_by("pk"),
+        "padre": padre,
         "hijas": partida.subpartidas.order_by("pk"),
-        "estancias": partida.estancias_frio.select_related("unidad_frio", "ingresado_por", "retirado_por").order_by("fecha_hora_ingreso", "pk"),
-        "eventos": partida.eventos.select_related("tipo_proceso", "iniciado_por", "finalizado_por").order_by("fecha_hora_inicio", "pk"),
+        "estancias": estancias,
+        "eventos": eventos,
+        "actividad": [dict(tipo=tipo, registro=registro) for tipo, _, registro in actividad],
     })
 
 
@@ -342,12 +401,12 @@ def detalle_partida(request, pk):
 def operar_partida(request, pk, operacion):
     partida = presentar_partida(get_object_or_404(partidas_con_situacion(), pk=pk))
     opciones = {
-        "mantencion": ("Enviar a cámara", "DISPONIBLE", EnviarMantencionForm, enviar_a_mantencion,
-                       "Producto enviado a cámara de mantención correctamente."),
-        "retirar": ("Retirar de cámara", "EN_MANTENCION", CantidadPartidaForm, retirar_de_mantencion,
-                    "Producto retirado de la cámara de mantención correctamente."),
-        "procesar": ("Iniciar procesamiento", "DISPONIBLE", IniciarProcesamientoForm, iniciar_procesamiento,
-                     "Procesamiento iniciado correctamente."),
+        "mantencion": ("Guardar en cámara", "DISPONIBLE", EnviarMantencionForm, enviar_a_mantencion,
+                       "Producto guardado en cámara."),
+        "retirar": ("Sacar de la cámara", "EN_MANTENCION", CantidadPartidaForm, retirar_de_mantencion,
+                    "Producto fuera de la cámara."),
+        "procesar": ("Enviar a proceso", "DISPONIBLE", IniciarProcesamientoForm, iniciar_procesamiento,
+                     "Proceso iniciado."),
     }
     titulo, situacion, clase, servicio, mensaje = opciones[operacion]
     form = clase(request.POST if request.method == "POST" else None, partida=partida)
@@ -359,12 +418,12 @@ def operar_partida(request, pk, operacion):
             form.add_error(None, error.messages)
         else:
             if restante:
-                cantidad = format(seleccionada.cantidad_inicial_kg, ".2f").replace(".", ",")
-                resto = format(restante.cantidad_inicial_kg, ".2f").replace(".", ",")
+                cantidad = seleccionada.cantidad_inicial_kg
+                resto = restante.cantidad_inicial_kg
                 mensaje = {
-                    "mantencion": f"Se enviaron {cantidad} kg a cámara de mantención y quedaron {resto} kg disponibles.",
-                    "retirar": f"Se retiraron {cantidad} kg de la cámara de mantención y quedaron {resto} kg en cámara.",
-                    "procesar": f"Se enviaron {cantidad} kg a procesamiento y quedaron {resto} kg disponibles.",
+                    "mantencion": f"Se enviaron {formatear_kg(cantidad)} a cámara de mantención y quedaron {formatear_kg(resto)} disponibles.",
+                    "retirar": f"Se retiraron {formatear_kg(cantidad)} de la cámara de mantención y quedaron {formatear_kg(resto)} en cámara.",
+                    "procesar": f"Se enviaron {formatear_kg(cantidad)} a procesamiento y quedaron {formatear_kg(resto)} disponibles.",
                 }[operacion]
             messages.success(request, mensaje)
             return redirect("trazabilidad:detalle_partida", pk=seleccionada.pk)
@@ -385,7 +444,7 @@ def gestionar_procesamiento(request, pk):
         except ValidationError as error:
             form.add_error(None, error.messages)
         else:
-            messages.success(request, "Ruta de procesamiento asignada correctamente.")
+            messages.success(request, "Ruta asignada.")
             return redirect("trazabilidad:gestionar_procesamiento", pk=pk)
     return render(request, "trazabilidad/partidas/procesamiento.html", {
         "partida": partida, "form": form, **resumen,
@@ -397,17 +456,20 @@ def gestionar_procesamiento(request, pk):
 def operar_etapa(request, pk, etapa_pk, accion):
     partida = get_object_or_404(PartidaProceso, pk=pk)
     etapa = get_object_or_404(EtapaRutaProceso, pk=etapa_pk)
-    servicio = iniciar_etapa_proceso if accion == "iniciar" else finalizar_etapa_proceso
+    servicio = {"iniciar": iniciar_etapa_proceso, "finalizar": finalizar_etapa_proceso,
+                "seguir": finalizar_y_seguir}[accion]
     try:
-        servicio(partida=partida, etapa=etapa, usuario=request.user)
+        resultado = servicio(partida=partida, etapa=etapa, usuario=request.user)
     except ValidationError as error:
         messages.error(request, " ".join(error.messages))
     else:
         actual = presentar_partida(partidas_con_situacion().get(pk=pk))
-        if accion == "finalizar" and resumen_procesamiento(actual)["ruta_completa"]:
-            messages.success(request, "Procesamiento completado. El producto está listo para ingresar al túnel de congelado.")
+        if accion != "iniciar" and resumen_procesamiento(actual)["ruta_completa"]:
+            messages.success(request, "Proceso terminado. Listo para el túnel.")
+        elif accion == "seguir" and resultado[1]:
+            messages.success(request, f"{etapa.tipo_proceso.nombre} terminado. Empezó {resultado[1].tipo_proceso.nombre.lower()}.")
         else:
-            messages.success(request, "Etapa iniciada correctamente." if accion == "iniciar" else "Etapa finalizada correctamente.")
+            messages.success(request, "Etapa iniciada." if accion == "iniciar" else "Etapa finalizada.")
     return redirect("trazabilidad:gestionar_procesamiento", pk=pk)
 
 
@@ -422,7 +484,7 @@ def enviar_partida_tunel(request, pk):
         except ValidationError as error:
             form.add_error(None, error.messages)
         else:
-            messages.success(request, "Producto enviado al túnel de congelado correctamente.")
+            messages.success(request, "Producto en el túnel.")
             return redirect("trazabilidad:detalle_partida", pk=pk)
     return render(request, "trazabilidad/partidas/tunel.html", {
         "partida": partida, "form": form,
@@ -439,8 +501,49 @@ def retirar_partida_tunel(request, pk):
     except ValidationError as error:
         messages.error(request, " ".join(error.messages))
     else:
-        messages.success(request, "Producto retirado del túnel. Pendiente de pesaje postproceso.")
+        messages.success(request, "Producto fuera del túnel. Falta registrar el peso final.")
     return redirect("trazabilidad:detalle_partida", pk=pk)
+
+
+def _volver(request):
+    """Vuelve a la página desde donde se cerró (p. ej. la lista de restos), solo si es de este sitio."""
+    destino = request.POST.get("volver", "")
+    if destino and url_has_allowed_host_and_scheme(destino, allowed_hosts={request.get_host()}, require_https=request.is_secure()):
+        return redirect(destino)
+    return None
+
+
+@jefe_o_encargada_requerido
+def restos(request):
+    from .pendientes import restos_por_cerrar
+    productos, lotes = restos_por_cerrar()
+    return render(request, "trazabilidad/restos.html", {"productos": productos, "lotes": lotes})
+
+
+@jefe_o_encargada_requerido
+@require_http_methods(["POST"])
+def terminar_partida(request, pk):
+    partida = get_object_or_404(PartidaProceso, pk=pk)
+    try:
+        resto = dar_por_terminada_partida(partida=partida, usuario=request.user)
+    except ValidationError as error:
+        messages.error(request, " ".join(error.messages))
+    else:
+        messages.success(request, f"Producto terminado. {formatear_kg(resto)} registrados como merma.")
+    return _volver(request) or redirect("trazabilidad:detalle_partida", pk=pk)
+
+
+@jefe_o_encargada_requerido
+@require_http_methods(["POST"])
+def terminar_lote(request, pk):
+    lote = get_object_or_404(LoteProduccion, pk=pk)
+    try:
+        resto = dar_por_terminado_lote(lote=lote, usuario=request.user)
+    except ValidationError as error:
+        messages.error(request, " ".join(error.messages))
+    else:
+        messages.success(request, f"Lote terminado. {formatear_kg(resto)} registrados como merma.")
+    return _volver(request) or redirect("producto_terminado:detalle_lote", pk=pk)
 
 
 def _registrar_medicion(request, pk, *, es_pesaje):
@@ -454,13 +557,13 @@ def _registrar_medicion(request, pk, *, es_pesaje):
         except ValidationError as error:
             form.add_error(None, error.messages)
         else:
-            messages.success(request, "Peso postproceso registrado correctamente." if es_pesaje else "Pérdida o merma registrada correctamente.")
+            messages.success(request, "Peso final registrado." if es_pesaje else "Merma registrada.")
             if es_pesaje and registro.peso_kg > registro.partida.cantidad_inicial_kg:
                 messages.warning(request, ADVERTENCIA_PESO_SUPERIOR)
             return redirect("trazabilidad:detalle_partida", pk=pk)
     return render(request, "trazabilidad/partidas/registrar_medicion.html", {
         "partida": partida, "form": form, "es_pesaje": es_pesaje,
-        "titulo": "Registrar peso postproceso" if es_pesaje else "Registrar pérdida o merma",
+        "titulo": "Registrar peso final" if es_pesaje else "Registrar merma, pérdida o descarte",
         "compatible": partida.situacion == "PENDIENTE_PESAJE" if es_pesaje else partida.puede_registrar_merma,
         **resumen_pesajes_mermas(partida),
     })
@@ -508,9 +611,12 @@ def detalle_lote(request, pk):
     return render(request, "trazabilidad/lotes/detalle.html", {
         "lote": lote,
         "puede_crear_caja": puede_crear_caja(lote),
-        "puede_agregar_producto": bool(lote.ruta_proceso_id and origen_unico_lote(lote) is not None),
+        "puede_agregar_producto": bool(lote.ruta_proceso_id and not lote.terminado_en and origen_unico_lote(lote) is not None),
+        "puede_terminar": puede_terminar_lote(lote),
         "cajas": cajas_con_peso().filter(lote_produccion=lote).order_by("pk"),
-        "consumos": lote.consumos.select_related("partida__detalle_recepcion__especie").order_by("pk"),
+        "consumos": lote.consumos.select_related(
+            "partida__detalle_recepcion__especie", "partida__detalle_recepcion__recepcion",
+            "partida__detalle_recepcion__origen_sernapesca").order_by("pk"),
     })
 
 
@@ -526,7 +632,7 @@ def crear_lote(request, pk):
         except ValidationError as error:
             form.add_error(None, error.messages)
         else:
-            messages.success(request, "Lote de producción creado y producto asignado correctamente.")
+            messages.success(request, "Lote creado.")
             return redirect("producto_terminado:detalle_lote", pk=lote.pk)
     return render(request, "trazabilidad/lotes/crear.html", {
         "partida": partida, "form": form, "compatible": puede_asignar_lote(partida),
@@ -544,7 +650,7 @@ def agregar_producto_lote(request, pk):
         except ValidationError as error:
             form.add_error(None, error.messages)
         else:
-            messages.success(request, "Producto agregado al lote correctamente.")
+            messages.success(request, "Producto agregado al lote.")
             return redirect("producto_terminado:detalle_lote", pk=lote.pk)
     return render(request, "trazabilidad/lotes/agregar.html", {
         "lote": lote, "form": form, "hay_seguimientos": form.fields["partida"].queryset.exists(),
@@ -567,7 +673,7 @@ def crear_caja(request, pk):
             errores = error.messages
             lote = lotes_con_empaque().get(pk=lote.pk)
         else:
-            messages.success(request, "Caja registrada correctamente.")
+            messages.success(request, "Caja registrada.")
             return redirect("producto_terminado:detalle_caja", pk=caja.pk)
     return render(request, "trazabilidad/cajas/crear.html", {
         "lote": lote, "composiciones": composiciones, "errores": errores,

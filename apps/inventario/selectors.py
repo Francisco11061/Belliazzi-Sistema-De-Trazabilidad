@@ -61,7 +61,7 @@ def resumen_inventario(cajas):
         "pendientes": cajas.filter(estado_inventario="PENDIENTE").count(),
         "revision": cajas.filter(estado_inventario="REVISION").count(),
         "por_especie": almacenadas.order_by().values("lote_produccion__especie_id", "lote_produccion__especie__nombre").annotate(**totales_stock()).order_by("lote_produccion__especie__nombre"),
-        "por_lote": almacenadas.order_by().values("lote_produccion_id", "lote_produccion__codigo_lote", "lote_produccion__especie__nombre").annotate(**totales_stock()).order_by("lote_produccion__codigo_lote"),
+        "por_lote": almacenadas.order_by().values("lote_produccion_id", "lote_produccion__codigo_lote", "lote_produccion__formato_codigo", "lote_produccion__especie__nombre").annotate(**totales_stock()).order_by("lote_produccion__codigo_lote"),
         "por_camara": almacenadas.order_by().values("unidad_abierta_id", "nombre_unidad_abierta").annotate(**totales_stock()).order_by("nombre_unidad_abierta"),
         "por_camara_especie": almacenadas.order_by().values("unidad_abierta_id", "nombre_unidad_abierta", "lote_produccion__especie__nombre").annotate(**totales_stock()).order_by("nombre_unidad_abierta", "lote_produccion__especie__nombre"),
     }

@@ -57,6 +57,14 @@ el Admin estándar: esos cambios usan su propio `LogEntry` y **no** aplican las
 reglas operativas del último JEFE ni generan `EventoUsuario`. Para gestión normal,
 usar `/usuarios/`. El técnico puede crear allí el primer JEFE sin cambiar su cuenta.
 
+Los catálogos de la planta los mantiene el JEFE en `/trazabilidad/configuracion/`:
+especies (código de lote y código del recurso en Sernapesca), cámaras y túneles
+(tipo y bodega Sernapesca), presentaciones de bolsa y bodegas Sernapesca. Nada se
+borra: se desactiva. Lo que ya quedó en registros no se cambia: el código de lote
+de una especie con lotes, el tipo de una cámara que tuvo producto, ni el nombre y
+peso de una bolsa usada en cajas. Una cámara con producto no se desactiva y
+siempre hay una bodega por defecto.
+
 Validación del módulo: `uv run python manage.py test apps.usuarios`. La suite
 incluye permisos, contraseña temporal, sesiones, auditoría, conservación de
 recepciones históricas y concurrencia sobre MySQL.
@@ -134,8 +142,8 @@ se incluye completo. Fechas inválidas o invertidas devuelven errores de formula
 | --- | --- | --- |
 | Resumen | Metadatos y criterios de lectura | Autor, generación, rango, zona horaria, cantidades de filas y explicación de pesos e históricos. |
 | Abastecimiento | Una fila por DetalleRecepcion, con Recepcion, OrigenSernapesca y Especie. Fecha de recepción. | ID recepción, fecha/hora Chile, folio, tipo origen, agente, proveedor, especie, peso origen, peso recibido, diferencia recibido menos origen, usuario, observaciones. |
-| Producción | Una fila por LoteProduccion. Fecha de elaboración. | Fecha elaboración, código original, folio, especie, ruta, IDs seguimientos, postproceso conocido de referencia, kg asignados, merma/descarte/pérdida de referencia, cantidad cajas, neto real conocido, cajas sin peso, vencimiento, usuario, observaciones, notas de información incompleta. |
-| Destino | Una fila por DetalleDespacho/caja. Fecha del despacho. | ID despacho, fecha/hora Chile, tipo destino, destinatario, RUT, país, tipo/número/fecha documento, ID caja, código lote, especie, neto real, folio, usuario, observaciones. |
+| Producción | Una fila por LoteProduccion. Fecha de elaboración. | En el orden del formulario de Sernapesca: fecha de elaboración, especie, línea de elaboración, tipo de producto, presentación, tipo de presentación y código del producto (de la ruta del lote, según la canasta de productos de Sernapesca), toneladas elaboradas, lote, bodega, código recurso y toneladas de materia prima (referencia). Después, el respaldo: folio, ruta, IDs seguimientos, postproceso conocido de referencia, kg asignados, merma/descarte/pérdida de referencia, cantidad cajas, neto real conocido, cajas sin peso, vencimiento, usuario, observaciones, notas de información incompleta. |
+| Destino | Una fila por DetalleDespacho/caja. Fecha del despacho. | ID despacho, fecha/hora Chile, tipo destino, destinatario, RUT, país, tipo/número/fecha documento, ID caja, código lote, especie, clasificación del producto (de la ruta del lote), toneladas, neto real, folio, usuario, observaciones. |
 
 La asignación suma `ConsumoLote.cantidad_kg_utilizada`; el empacado suma solo
 `Caja.peso_neto_kg`. Las cajas NULL se cuentan aparte sin utilizar peso nominal.

@@ -103,7 +103,7 @@ class DashboardRecorridoTests(DatosDashboard, TestCase):
         with patch("django.utils.timezone.now", return_value=AHORA):
             respuesta = self.client.get(self.url())
         self.assertContains(respuesta, "dc-banner")
-        self.assertContains(respuesta, "sobre el umbral")
+        self.assertContains(respuesta, "1 producto pasó el tiempo recomendado en frío")
         self.assertEqual(respuesta.context["alerta_frio"]["unidad"], self.unidad)
 
     def test_sin_seccion_de_criterios_ni_accesos_a_rutas(self):
@@ -163,7 +163,7 @@ class DashboardPermisosTests(DatosDashboard, TestCase):
         response = self.client.get(self.url())
         for mensaje in ("Sin despachos en este período.", "No hay cajas almacenadas.",
                         "Sin alertas de frío.", "Sin actividad reciente.",
-                        "No hay umbrales de frío configurados."):
+                        "Sin tiempos recomendados configurados."):
             self.assertContains(response, mensaje)
         self.assertNotContains(response, '<canvas')
 
@@ -183,7 +183,7 @@ class DashboardPermisosTests(DatosDashboard, TestCase):
         self.assertNotContains(response, self.especie.nombre)
         self.assertContains(response, r'\u003C/script\u003E')
         self.assertContains(response, 'type="application/json"')
-        self.assertContains(response, 'Ver datos por especie')
+        self.assertContains(response, 'Ver tabla')
 
 
 @override_settings(PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"])
@@ -320,7 +320,7 @@ class AlertasFrioTests(DatosDashboard, TestCase):
         alerta = alertas_frio(AHORA)["elementos"][0]
         self.assertEqual(alerta["duracion"], timedelta(hours=27, minutes=10))
         self.assertEqual(alerta["exceso"], timedelta(hours=3, minutes=10))
-        self.assertEqual(alerta["tiempo"], "27 h 10 min")
+        self.assertEqual(alerta["tiempo"], "1 día 3 h")
         self.assertEqual(alerta["exceso_texto"], "3 h 10 min")
 
     def test_estancia_partida_abierta_genera_enlace(self):
@@ -500,3 +500,19 @@ class ActividadDashboardTests(DatosDashboard, TestCase):
     def test_umbral_inicial_null_sin_alertas_persistentes(self):
         self.assertTrue(all(u.umbral_alerta_horas is None for u in UnidadFrio.objects.all()))
         self.assertEqual(list(apps.get_app_config("reportes").get_models()), [])
+
+
+class UmbralEnDiasTests(TestCase):
+    def test_umbral_se_puede_escribir_en_dias_y_se_guarda_en_horas(self):
+        from apps.usuarios.models import Rol, Usuario
+        jefe = Usuario.objects.create_user(username="jefe_umbral_dias", password="clave-prueba-123",
+                                           rol=Rol.objects.get(codigo="JEFE"))
+        unidad = UnidadFrio.objects.create(nombre="Almacenamiento días", tipo=UnidadFrio.TipoUnidad.ALMACENAMIENTO)
+        self.client.force_login(jefe)
+        self.client.post(reverse("reportes:umbrales"), {
+            "unidad": unidad.pk, f"u{unidad.pk}-umbral_alerta_horas": "30", f"u{unidad.pk}-unidad": "dias"})
+        unidad.refresh_from_db()
+        self.assertEqual(unidad.umbral_alerta_horas, Decimal("720.00"))
+        respuesta = self.client.get(reverse("reportes:umbrales"))
+        self.assertContains(respuesta, 'value="30"')
+        self.assertContains(respuesta, '<option value="dias" selected>')

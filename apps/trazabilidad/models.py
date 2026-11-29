@@ -5,6 +5,10 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator, RegexValidator
 from django.db import models, transaction
+from django.utils import timezone
+
+from . import canasta
+from .formato import formatear_kg
 
 
 class Especie(models.Model):
@@ -14,6 +18,10 @@ class Especie(models.Model):
         help_text="Código estable de dos dígitos para generar lotes. Obligatorio antes de crear un lote.",
     )
     nombre = models.CharField(max_length=80, unique=True)
+    codigo_sernapesca = models.CharField(
+        "código del recurso en Sernapesca", max_length=30, blank=True,
+        help_text="Código con que Sernapesca identifica el recurso. Se usa en el reporte de apoyo.",
+    )
     activo = models.BooleanField(default=True)
 
     class Meta:
@@ -42,6 +50,37 @@ class OrigenSernapesca(models.Model):
         return self.folio_origen
 
 
+class BodegaSernapesca(models.Model):
+    """Bodega asignada a la planta en el sistema de trazabilidad de Sernapesca."""
+
+    nombre = models.CharField(max_length=80, unique=True)
+    por_defecto = models.BooleanField(
+        default=False,
+        help_text="Se usa para la materia prima que no pasó por una cámara con bodega asignada.",
+    )
+    activo = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["-por_defecto", "nombre"]
+        verbose_name = "bodega Sernapesca"
+        verbose_name_plural = "bodegas Sernapesca"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["por_defecto"], condition=models.Q(por_defecto=True),
+                name="bodega_sernapesca_unica_por_defecto",
+                violation_error_message="Ya existe una bodega por defecto. Desmárcala antes de elegir otra.",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(por_defecto=False) | models.Q(activo=True),
+                name="bodega_sernapesca_defecto_activa",
+                violation_error_message="La bodega por defecto debe estar activa.",
+            ),
+        ]
+
+    def __str__(self):
+        return self.nombre
+
+
 class Recepcion(models.Model):
     fecha_hora_recepcion = models.DateTimeField()
     registrado_por = models.ForeignKey(
@@ -59,7 +98,20 @@ class Recepcion(models.Model):
         return f"Recepción {self.pk}"
 
 
+def nombre_bodega_actual():
+    return BodegaSernapesca.objects.filter(activo=True, por_defecto=True).values_list("nombre", flat=True).first() or ""
+
+
 class DetalleRecepcion(models.Model):
+    bodega_al_recibir = models.CharField(max_length=80, blank=True, default="", editable=False)
+    codigo_recurso_recibido = models.CharField(max_length=30, blank=True, default="", editable=False)
+
+    def save(self, *args, **kwargs):
+        if self._state.adding:
+            self.bodega_al_recibir = nombre_bodega_actual()
+            self.codigo_recurso_recibido = self.especie.codigo_sernapesca
+        return super().save(*args, **kwargs)
+
     recepcion = models.ForeignKey(
         Recepcion,
         on_delete=models.PROTECT,
@@ -95,7 +147,7 @@ class PartidaProceso(models.Model):
         ACTIVA = "ACTIVA", "Activa"
         DIVIDIDA = "DIVIDIDA", "Dividida"
         CONSUMIDA = "CONSUMIDA", "Consumida"
-        CERRADA = "CERRADA", "Cerrada"
+        CERRADA = "CERRADA", "Terminado"
 
     detalle_recepcion = models.ForeignKey(
         DetalleRecepcion,
@@ -133,6 +185,27 @@ class PartidaProceso(models.Model):
     def __str__(self):
         return f"Partida {self.pk} - {self.detalle_recepcion.especie.nombre}"
 
+    # Cómo se nombra en planta: por especie, kilos y procedencia, no por número interno.
+    @property
+    def especie_nombre(self):
+        return self.detalle_recepcion.especie.nombre
+
+    @property
+    def nombre_corto(self):
+        return f"{self.especie_nombre} · {formatear_kg(self.cantidad_inicial_kg)}"
+
+    @property
+    def proveedor(self):
+        return self.detalle_recepcion.origen_sernapesca.proveedor or "Proveedor sin registrar"
+
+    @property
+    def llegada(self):
+        return timezone.localtime(self.detalle_recepcion.recepcion.fecha_hora_recepcion)
+
+    @property
+    def procedencia(self):
+        return f"{self.proveedor} · llegó el {self.llegada:%d/%m}"
+
 
 class TipoProceso(models.Model):
     codigo = models.CharField(max_length=30, unique=True)
@@ -146,7 +219,7 @@ class TipoProceso(models.Model):
         return self.nombre
 
     def tiene_referencias(self):
-        return self.eventos.exists() or self.etapas_ruta.exists() or self.etapas_solicitadas.exists()
+        return self.eventos.exists() or self.etapas_ruta.exists()
 
     @transaction.atomic
     def save(self, *args, **kwargs):
@@ -211,10 +284,28 @@ class RutaProceso(models.Model):
     predeterminada = models.BooleanField(default=False)
     activo = models.BooleanField(default=True)
     creado_en = models.DateTimeField(auto_now_add=True)
+    creado_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
+                                   related_name="rutas_creadas")
+    # Producto que resulta, según la canasta de Sernapesca. No cambia el proceso: se puede completar
+    # aunque la ruta ya tenga historial.
+    linea_elaboracion = models.CharField("Línea de elaboración", max_length=30, choices=canasta.LINEAS, default="CONGELADO")
+    tipo_producto = models.CharField("Tipo de producto", max_length=30, choices=canasta.TIPOS_PRODUCTO, default="CRUDO IQF")
+    presentacion = models.CharField("Presentación", max_length=60, choices=canasta.PRESENTACIONES, blank=True)
+    tipo_presentacion = models.CharField("Tipo de presentación", max_length=60, choices=canasta.TIPOS_PRESENTACION, blank=True)
+    codigo_producto_sernapesca = models.CharField(
+        "Código del producto en Sernapesca", max_length=12, blank=True,
+        validators=[RegexValidator(r"\A\d{1,12}\Z", "Solo números, como aparece en la canasta de Sernapesca.")])
+    # Dos dígitos que identifican la ruta dentro de su especie; van en el código de lote. Se asignan solos.
+    codigo_lote = models.CharField("Código de ruta", max_length=2, blank=True, editable=False,
+                                   validators=[RegexValidator(r"\A[0-9]{2}\Z")])
 
     class Meta:
         ordering = ["especie__nombre", "nombre"]
-        constraints = [models.UniqueConstraint(fields=["especie", "nombre"], name="ruta_nombre_unico_por_especie")]
+        constraints = [
+            models.UniqueConstraint(fields=["especie", "nombre"], name="ruta_nombre_unico_por_especie"),
+            models.UniqueConstraint(fields=["especie", "codigo_lote"], condition=~models.Q(codigo_lote=""),
+                                    name="ruta_codigo_lote_unico_por_especie"),
+        ]
 
     def __str__(self):
         return f"{self.especie} / {self.nombre}"
@@ -232,6 +323,17 @@ class RutaProceso(models.Model):
                 for campo in ("especie_id", "nombre", "descripcion")
             ):
                 raise ValidationError("Una ruta utilizada conserva su especie, nombre y descripción. Cree otra ruta.")
+            if original.especie_id != self.especie_id:
+                self.codigo_lote = ""  # Toma el siguiente código libre de la nueva especie.
+        if not self.codigo_lote and self.especie_id:
+            usados = set(RutaProceso.objects.filter(especie_id=self.especie_id).exclude(pk=self.pk)
+                         .values_list("codigo_lote", flat=True))
+            libre = next((f"{n:02d}" for n in range(1, 100) if f"{n:02d}" not in usados), None)
+            if libre is None:
+                raise ValidationError("La especie ya tiene 99 rutas: no quedan códigos de ruta libres.")
+            self.codigo_lote = libre
+            if kwargs.get("update_fields") is not None:
+                kwargs["update_fields"] = {*kwargs["update_fields"], "codigo_lote"}
         super().save(*args, **kwargs)
 
 
@@ -287,6 +389,11 @@ class UnidadFrio(models.Model):
 
     nombre = models.CharField(max_length=80, unique=True)
     tipo = models.CharField(max_length=30, choices=TipoUnidad.choices)
+    bodega_sernapesca = models.ForeignKey(
+        BodegaSernapesca, on_delete=models.PROTECT, null=True, blank=True,
+        related_name="unidades_frio", verbose_name="bodega Sernapesca",
+        help_text="Bodega con que Sernapesca registra lo que se guarda en esta cámara.",
+    )
     activo = models.BooleanField(default=True)
     umbral_alerta_horas = models.DecimalField(
         max_digits=8, decimal_places=2, null=True, blank=True,
@@ -305,7 +412,21 @@ class UnidadFrio(models.Model):
         return self.nombre
 
 
-class EstanciaPartida(models.Model):
+class EstanciaConBodega(models.Model):
+    bodega_al_ingresar = models.CharField(max_length=80, blank=True, default="", editable=False)
+
+    class Meta:
+        abstract = True
+
+    def save(self, *args, **kwargs):
+        if self._state.adding:
+            self.bodega_al_ingresar = UnidadFrio.objects.values_list(
+                "bodega_sernapesca__nombre", flat=True,
+            ).get(pk=self.unidad_frio_id) or ""
+        return super().save(*args, **kwargs)
+
+
+class EstanciaPartida(EstanciaConBodega):
     partida = models.ForeignKey(
         PartidaProceso,
         on_delete=models.PROTECT,
@@ -351,7 +472,7 @@ class Pesaje(models.Model):
 
     @property
     def tipo_visible(self):
-        return "Peso postproceso" if self.tipo == self.POSTPROCESO else self.tipo
+        return "Peso final" if self.tipo == self.POSTPROCESO else self.tipo
 
     partida = models.ForeignKey(
         PartidaProceso,
@@ -422,7 +543,31 @@ class MermaProceso(models.Model):
 
 
 class LoteProduccion(models.Model):
+    bodega_al_crear = models.CharField(max_length=80, blank=True, default="", editable=False)
+    codigo_recurso_lote = models.CharField(max_length=30, blank=True, default="", editable=False)
+    producto_declarado = models.JSONField(null=True, blank=True, editable=False)
+
+    def save(self, *args, **kwargs):
+        if self._state.adding:
+            self.bodega_al_crear = nombre_bodega_actual()
+            self.codigo_recurso_lote = self.especie.codigo_sernapesca
+        campos = kwargs.get("update_fields")
+        if self.producto_declarado is None and self.ruta_proceso_id and (campos is None or "ruta_proceso" in campos):
+            ruta = self.ruta_proceso
+            self.producto_declarado = {
+                "linea": ruta.linea_elaboracion, "tipo_producto": ruta.tipo_producto,
+                "presentacion": ruta.presentacion, "tipo_presentacion": ruta.tipo_presentacion,
+                "codigo_producto": ruta.codigo_producto_sernapesca,
+            }
+            if campos is not None:
+                kwargs["update_fields"] = {*campos, "producto_declarado"}
+        return super().save(*args, **kwargs)
+
+    FORMATO_ANTIGUO, FORMATO_ACTUAL = 1, 2
     codigo_lote = models.CharField(max_length=80, unique=True)
+    # 1: folio (5) + especie (2) + correlativo (2) + fecha. 2: folio (3) + especie (2) + ruta (2) + correlativo (2) + fecha.
+    # Los lotes no cambian de código: sus etiquetas ya están impresas.
+    formato_codigo = models.PositiveSmallIntegerField(default=FORMATO_ACTUAL, editable=False)
     # Los lotes anteriores a este flujo pueden no tener una ruta documentada.
     ruta_proceso = models.ForeignKey(
         RutaProceso, null=True, blank=True, on_delete=models.PROTECT,
@@ -442,10 +587,26 @@ class LoteProduccion(models.Model):
     )
     observaciones = models.TextField(blank=True)
     creado_en = models.DateTimeField(auto_now_add=True)
+    # «Dar por terminado»: lo que quedó sin encajar se registra como merma de empaque.
+    terminado_en = models.DateTimeField(null=True, blank=True)
+    terminado_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT,
+        related_name="lotes_terminados",
+    )
+    merma_cierre_kg = models.DecimalField(
+        max_digits=10, decimal_places=2, null=True, blank=True,
+        validators=[MinValueValidator(Decimal("0.01"))],
+    )
 
     class Meta:
         ordering = ["-fecha_elaboracion", "-id"]
         constraints = [
+            models.CheckConstraint(
+                condition=(models.Q(terminado_en__isnull=True, merma_cierre_kg__isnull=True)
+                           | models.Q(terminado_en__isnull=False, merma_cierre_kg__isnull=False)),
+                name="lote_terminado_con_merma",
+                violation_error_message="Un lote terminado debe registrar su merma de cierre.",
+            ),
             models.CheckConstraint(
                 condition=(
                     models.Q(fecha_vencimiento__isnull=True)
@@ -461,7 +622,7 @@ class LoteProduccion(models.Model):
     @property
     def codigo_visible(self):
         from .lotes import presentar_codigo_lote
-        return presentar_codigo_lote(self.codigo_lote)
+        return presentar_codigo_lote(self.codigo_lote, self.formato_codigo)
 
 
 class ConsumoLote(models.Model):
@@ -606,36 +767,3 @@ class Correccion(models.Model):
 
     def __str__(self):
         return f"{self.entidad_afectada} {self.identificador_registro} - {self.campo}"
-
-
-class SolicitudRuta(models.Model):
-    class Estado(models.TextChoices):
-        PENDIENTE = "PENDIENTE", "Pendiente"
-        APROBADA = "APROBADA", "Aprobada"
-        RECHAZADA = "RECHAZADA", "Rechazada"
-
-    solicitante = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="solicitudes_ruta")
-    especie = models.ForeignKey(Especie, on_delete=models.PROTECT, related_name="solicitudes_ruta")
-    observacion = models.TextField(blank=True)
-    creado_en = models.DateTimeField(auto_now_add=True)
-    estado = models.CharField(max_length=12, choices=Estado.choices, default=Estado.PENDIENTE, db_index=True)
-    resuelto_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="solicitudes_ruta_resueltas")
-    resuelto_en = models.DateTimeField(null=True, blank=True)
-    respuesta = models.TextField(blank=True)
-    ruta_aprobada = models.ForeignKey(RutaProceso, on_delete=models.PROTECT, null=True, blank=True, related_name="solicitudes_aprobadas")
-
-    class Meta:
-        ordering = ["creado_en", "pk"]
-
-
-class EtapaSolicitudRuta(models.Model):
-    solicitud = models.ForeignKey(SolicitudRuta, on_delete=models.PROTECT, related_name="etapas")
-    tipo_proceso = models.ForeignKey(TipoProceso, on_delete=models.PROTECT, related_name="etapas_solicitadas")
-    orden = models.PositiveSmallIntegerField()
-
-    class Meta:
-        ordering = ["orden", "pk"]
-        constraints = [
-            models.UniqueConstraint(fields=["solicitud", "orden"], name="solicitud_ruta_orden_unico"),
-            models.CheckConstraint(condition=models.Q(orden__gt=0), name="solicitud_ruta_orden_positivo"),
-        ]

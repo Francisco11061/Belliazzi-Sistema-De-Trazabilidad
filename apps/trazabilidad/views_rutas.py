@@ -1,14 +1,15 @@
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_http_methods, require_POST
-from apps.usuarios.permisos import jefe_requerido, personal_operativo_requerido, tiene_rol
-from .models import Especie, RutaProceso, TipoProceso, SolicitudRuta
-from .forms_rutas import RutaGestionForm, OperacionGestionForm, SecuenciaFormSet, SeleccionOperacionesForm, ResolverSolicitudForm
-from .services_rutas import guardar_ruta, guardar_operacion, estado_ruta, rutas_equivalentes, solicitar_ruta, resolver_solicitud
+from apps.usuarios.permisos import jefe_o_encargada_requerido
+from .models import Especie, RutaProceso, TipoProceso
+from .forms_rutas import ClasificacionRutaForm, RutaGestionForm, OperacionGestionForm, SecuenciaFormSet, SeleccionOperacionesForm
+from .services_rutas import (CAMPOS_CLASIFICACION, clasificar_ruta, guardar_ruta, guardar_operacion, estado_ruta,
+    nombre_para_secuencia, rutas_equivalentes)
 from .selectors import partidas_con_situacion, presentar_partida
 from .services import iniciar_procesamiento
 
@@ -18,10 +19,10 @@ def error_form(form, error):
                    else "La configuración cambió o ya existe. Recarga y revisa los datos.")
 
 
-@jefe_requerido
+@jefe_o_encargada_requerido
 @require_http_methods(["GET"])
 def rutas(request):
-    consulta = RutaProceso.objects.select_related("especie").prefetch_related("etapas__tipo_proceso").order_by("especie__nombre", "nombre", "pk")
+    consulta = RutaProceso.objects.select_related("especie", "creado_por").prefetch_related("etapas__tipo_proceso").order_by("especie__nombre", "nombre", "pk")
     if request.GET.get("q"):
         consulta = consulta.filter(nombre__icontains=request.GET["q"][:120])
     if request.GET.get("especie", "").isdecimal():
@@ -31,7 +32,7 @@ def rutas(request):
     return render(request, "trazabilidad/rutas/lista.html", {"page_obj": Paginator(consulta, 20).get_page(request.GET.get("page")), "especies": Especie.objects.all()})
 
 
-@jefe_requerido
+@jefe_o_encargada_requerido
 @require_http_methods(["GET", "POST"])
 def editar_ruta(request, pk=None, duplicar=False):
     ruta = get_object_or_404(RutaProceso, pk=pk) if pk else None
@@ -43,19 +44,33 @@ def editar_ruta(request, pk=None, duplicar=False):
     etapas = list(ruta.etapas.values("tipo_proceso", "orden")) if ruta else []
     secuencia = SecuenciaFormSet(request.POST if request.method == "POST" else None, prefix="etapas",
         initial=[{"tipo_proceso": e["tipo_proceso"], "ORDER": e["orden"]} for e in etapas])
-    if request.method == "POST" and all([form.is_valid(), secuencia.is_valid()]):
+    clasificacion = ClasificacionRutaForm(request.POST if request.method == "POST" else None,
+        initial={c: getattr(ruta, c) for c in CAMPOS_CLASIFICACION} if ruta else None)
+    if request.method == "POST" and bloqueada:
+        # Con historial solo se completa cómo se declara el producto; el proceso no cambia.
+        if clasificacion.is_valid():
+            try:
+                clasificar_ruta(usuario=request.user, ruta=ruta, **clasificacion.cleaned_data)
+            except ValidationError as error:
+                error_form(clasificacion, error)
+            else:
+                messages.success(request, "Datos para Sernapesca guardados.")
+                return redirect("trazabilidad:rutas")
+    elif request.method == "POST" and all([form.is_valid(), secuencia.is_valid(), clasificacion.is_valid()]):
         try:
-            guardar_ruta(usuario=request.user, ruta=None if duplicar else ruta, operaciones=secuencia.operaciones(), **form.cleaned_data)
+            guardar_ruta(usuario=request.user, ruta=None if duplicar else ruta, operaciones=secuencia.operaciones(),
+                         clasificacion=clasificacion.cleaned_data, **form.cleaned_data)
         except (ValidationError, IntegrityError) as error:
             error_form(form, error)
         else:
             messages.success(request, "Ruta guardada.")
             return redirect("trazabilidad:rutas")
     return render(request, "trazabilidad/rutas/form.html", {"form": form, "secuencia": secuencia, "ruta": ruta,
-        "bloqueada": bloqueada, "titulo": "Duplicar ruta" if duplicar else "Editar ruta" if ruta else "Nueva ruta"})
+        "clasificacion": clasificacion, "bloqueada": bloqueada,
+        "titulo": "Duplicar ruta" if duplicar else "Editar ruta" if ruta else "Nueva ruta"})
 
 
-@jefe_requerido
+@jefe_o_encargada_requerido
 @require_POST
 def cambiar_estado_ruta(request, pk):
     ruta = get_object_or_404(RutaProceso, pk=pk)
@@ -71,7 +86,7 @@ def cambiar_estado_ruta(request, pk):
     return redirect("trazabilidad:rutas")
 
 
-@jefe_requerido
+@jefe_o_encargada_requerido
 @require_http_methods(["GET", "POST"])
 def operaciones(request, pk=None):
     operacion = get_object_or_404(TipoProceso, pk=pk) if pk else None
@@ -91,69 +106,51 @@ def operaciones(request, pk=None):
         "page_obj": Paginator(TipoProceso.objects.exclude(codigo="PROCESAMIENTO").order_by("nombre", "pk"), 20).get_page(request.GET.get("page"))})
 
 
-@personal_operativo_requerido
+@jefe_o_encargada_requerido
 @require_http_methods(["GET", "POST"])
 def seleccionar_operaciones(request, pk):
+    """Elegir operaciones y, si ninguna ruta calza, crearla aquí mismo. La operaria usa las rutas habituales."""
     partida = presentar_partida(get_object_or_404(partidas_con_situacion(), pk=pk))
+    especie = partida.detalle_recepcion.especie
     form = SeleccionOperacionesForm(request.POST if request.method == "POST" else None, initial={"cantidad_kg": partida.cantidad_inicial_kg})
     secuencia = SecuenciaFormSet(request.POST if request.method == "POST" else None, prefix="etapas")
-    coincidencias = []
-    if request.method == "POST" and secuencia.is_valid():
+    consultado = request.method == "POST" and secuencia.is_valid()
+    coincidencias, ids = [], []
+    if consultado:
         ids = secuencia.operaciones()
-        coincidencias = rutas_equivalentes(partida.detalle_recepcion.especie, ids)
-        form.fields["ruta"].queryset = RutaProceso.objects.filter(pk__in=[r.pk for r in coincidencias])
+        coincidencias = rutas_equivalentes(especie, ids)
+        form.fields["ruta"].queryset = RutaProceso.objects.filter(pk__in=[r.pk for r in coincidencias]).prefetch_related("etapas__tipo_proceso")
+    crear = consultado and not coincidencias
+    if not coincidencias:
+        del form.fields["ruta"]  # Sin rutas que calcen, el selector queda vacío y no sirve.
+    if crear:
+        form.fields["nombre_ruta"].widget.attrs["placeholder"] = nombre_para_secuencia(especie, ids)
+    else:
+        del form.fields["nombre_ruta"]
+    if consultado:
         if form.is_valid():
             try:
                 if partida.situacion != "DISPONIBLE":
-                    raise ValidationError("Este seguimiento ya no está disponible para iniciar procesamiento.")
+                    raise ValidationError("Este producto ya no está disponible para enviar a proceso.")
                 accion = request.POST.get("accion", "buscar")
                 if accion == "iniciar":
-                    ruta = form.cleaned_data["ruta"]
+                    ruta = form.cleaned_data.get("ruta")
                     if ruta is None and len(coincidencias) == 1:
                         ruta = coincidencias[0]
                     if ruta is None:
-                        raise ValidationError("Selecciona una ruta autorizada coincidente; las solicitudes pendientes no permiten iniciar.")
+                        raise ValidationError("Selecciona una de las rutas que calzan con la secuencia.")
                     seleccionada, _ = iniciar_procesamiento(partida=partida, cantidad_kg=form.cleaned_data["cantidad_kg"], ruta=ruta, usuario=request.user)
                     return redirect("trazabilidad:gestionar_procesamiento", pk=seleccionada.pk)
-                if accion == "solicitar":
-                    solicitar_ruta(usuario=request.user, especie=partida.detalle_recepcion.especie,
-                                   operaciones=ids, observacion=form.cleaned_data["observacion"])
-                    messages.success(request, "Solicitud enviada. El procesamiento no se ha iniciado.")
-                    return redirect("trazabilidad:solicitudes_ruta")
+                if accion == "crear" and crear:
+                    with transaction.atomic():
+                        ruta = guardar_ruta(usuario=request.user, especie=especie, descripcion="", activo=True,
+                            predeterminada=False, operaciones=ids,
+                            nombre=form.cleaned_data["nombre_ruta"].strip() or nombre_para_secuencia(especie, ids))
+                        seleccionada, _ = iniciar_procesamiento(partida=partida, cantidad_kg=form.cleaned_data["cantidad_kg"],
+                                                                ruta=ruta, usuario=request.user)
+                    messages.success(request, f"Ruta «{ruta.nombre}» creada.")
+                    return redirect("trazabilidad:gestionar_procesamiento", pk=seleccionada.pk)
             except (ValidationError, IntegrityError) as error:
                 error_form(form, error)
     return render(request, "trazabilidad/rutas/seleccionar.html", {"form": form, "secuencia": secuencia,
-        "partida": partida, "coincidencias": coincidencias, "consultado": request.method == "POST" and secuencia.is_valid()})
-
-
-@personal_operativo_requerido
-@require_http_methods(["GET"])
-def solicitudes(request):
-    consulta = SolicitudRuta.objects.select_related("especie", "solicitante", "resuelto_por", "ruta_aprobada").prefetch_related("etapas__tipo_proceso")
-    if request.GET.get("especie", "").isdecimal():
-        consulta = consulta.filter(especie_id=request.GET["especie"][:18])
-    if not tiene_rol(request.user, "JEFE"):
-        consulta = consulta.filter(solicitante=request.user)
-    if request.GET.get("estado") in SolicitudRuta.Estado.values:
-        consulta = consulta.filter(estado=request.GET["estado"])
-    return render(request, "trazabilidad/rutas/solicitudes.html", {"page_obj": Paginator(consulta, 20).get_page(request.GET.get("page"))})
-
-
-@jefe_requerido
-@require_http_methods(["GET", "POST"])
-def resolver(request, pk):
-    solicitud = get_object_or_404(SolicitudRuta.objects.select_related("especie", "solicitante").prefetch_related("etapas__tipo_proceso"), pk=pk)
-    ids = [e.tipo_proceso_id for e in solicitud.etapas.all()]
-    equivalentes = rutas_equivalentes(solicitud.especie, ids)
-    form = ResolverSolicitudForm(request.POST if request.method == "POST" else None)
-    form.fields["ruta_existente"].queryset = RutaProceso.objects.filter(pk__in=[r.pk for r in equivalentes])
-    if request.method == "POST" and form.is_valid():
-        datos = form.cleaned_data.copy()
-        try:
-            resolver_solicitud(usuario=request.user, solicitud=solicitud, aprobar=datos.pop("decision") == "aprobar", **datos)
-        except (ValidationError, IntegrityError) as error:
-            error_form(form, error)
-        else:
-            messages.success(request, "Solicitud resuelta.")
-            return redirect("trazabilidad:solicitudes_ruta")
-    return render(request, "trazabilidad/rutas/resolver.html", {"form": form, "solicitud": solicitud})
+        "partida": partida, "coincidencias": coincidencias, "consultado": consultado})

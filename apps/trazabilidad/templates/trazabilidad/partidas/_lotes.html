@@ -1,22 +1,24 @@
 {% if partida.tiene_postproceso or consumos_lotes %}
 <section class="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-    <h2 class="text-lg font-semibold">Lotes de producción</h2>
+    <h2 class="text-lg font-semibold">Asignación a lotes</h2>
     {% if partida.tiene_postproceso %}
-    <dl class="mt-5 grid gap-5 text-sm sm:grid-cols-3">
-        <div><dt class="text-slate-600">Peso postproceso</dt><dd class="mt-1 text-lg font-semibold">{{ partida.peso_final_kg|floatformat:2 }} kg</dd></div>
-        <div><dt class="text-slate-600">Asignado a lotes</dt><dd class="mt-1 text-lg font-semibold">{{ partida.asignado_lotes_kg|floatformat:2 }} kg</dd></div>
-        <div><dt class="text-slate-600">Disponible para lote</dt><dd class="mt-1 text-lg font-semibold text-cyan-800">{{ partida.disponible_lote_kg|floatformat:2 }} kg</dd></div>
+    <dl class="mt-5 grid gap-5 text-sm sm:grid-cols-2">
+        <div><dt class="text-slate-600">Asignado a lotes</dt><dd class="mt-1 text-lg font-semibold">{{ partida.asignado_lotes_kg|num }} kg</dd></div>
+        <div><dt class="text-slate-600">{% if partida.estado == "CERRADA" %}A merma{% else %}Sin asignar{% endif %}</dt><dd class="mt-1 text-lg font-semibold text-cyan-800">{{ partida.disponible_lote_kg|num }} kg</dd></div>
     </dl>
     {% endif %}
-    {% if partida.disponible_lote_kg == 0 %}
-    <p class="mt-5 rounded-lg border border-cyan-100 bg-cyan-50 p-4 text-sm text-cyan-800">Todo el producto fue asignado a lotes.</p>
-    {% elif partida.situacion == 'LISTA_PARA_EMPAQUE' and not partida.ruta_proceso_id %}
-    <p class="mt-5 text-sm text-slate-600">Revisa la ruta antes de asignar producto a un lote.</p>
+    {% if partida.estado == "CERRADA" %}
+    <p class="mt-5 rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">Terminado: el resto quedó registrado como merma.</p>
+    {% elif partida.disponible_lote_kg == 0 %}
+    <p class="mt-5 rounded-lg border border-cyan-100 bg-cyan-50 p-4 text-sm text-cyan-800">Todo el peso final ya está asignado a lotes.</p>
     {% endif %}
+    {% if puede_terminar %}{% if user.is_superuser or user.rol.codigo == "JEFE" or user.rol.codigo == "ENCARGADA" %}
+    <form method="post" action="{% url 'trazabilidad:terminar_partida' partida.pk %}" data-loading-text="Terminando…" class="mt-5">{% csrf_token %}<button type="submit" class="inline-flex min-h-11 items-center rounded-lg border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">Dar por terminado · {{ partida.disponible_lote_kg|num }} kg a merma</button></form>
+    {% endif %}{% endif %}
     <ul class="mt-5 space-y-3 text-sm">
         {% for consumo in consumos_lotes %}
         <li class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 p-4">
-            <div><p class="font-semibold">{{ consumo.lote_produccion.codigo_visible }}</p><p class="mt-1 text-slate-600">{{ consumo.cantidad_kg_utilizada|floatformat:2 }} kg</p></div>
+            <div><p class="font-semibold">{{ consumo.lote_produccion.codigo_visible }}</p><p class="mt-1 text-slate-600">{{ consumo.cantidad_kg_utilizada|num }} kg</p></div>
             {% if user.is_superuser or user.rol.codigo == "JEFE" or user.rol.codigo == "ENCARGADA" %}<a class="font-medium text-cyan-700 underline" href="{% url 'producto_terminado:detalle_lote' consumo.lote_produccion_id %}">Ver detalle<span class="sr-only"> {{ consumo.lote_produccion.codigo_visible }}</span></a>{% endif %}
         </li>
         {% empty %}<li class="text-slate-600">Sin asignaciones a lotes.</li>{% endfor %}

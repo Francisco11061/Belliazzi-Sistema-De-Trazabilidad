@@ -11,6 +11,9 @@ from django.urls import reverse
 from apps.usuarios.permisos import tiene_rol
 from apps.inventario.models import Despacho, DetalleDespacho, EstanciaCaja, BajaCaja
 from apps.inventario.selectors import cajas_con_inventario
+from .constantes import ETIQUETAS_CAMPOS_RECEPCION
+from .templatetags.correcciones_tags import ETIQUETAS as ETIQUETAS_CORRECCIONES
+from .formato import formatear_kg, formatear_valor_correccion
 from .models import (OrigenSernapesca, Recepcion, DetalleRecepcion, PartidaProceso, EventoProceso,
     EstanciaPartida, Pesaje, MermaProceso, ConsumoLote, LoteProduccion, Caja, ComposicionCaja, Correccion)
 from .selectors import cajas_con_peso, lotes_con_empaque, partidas_con_disponibilidad, presentar_partida
@@ -105,7 +108,7 @@ def ficha_integral(usuario, tipo, pk):
     recepciones = {d.recepcion_id: d.recepcion for d in detalles}
     if tipo == "recepcion":
         recepciones[raiz.pk] = raiz
-    lotes = list(lotes_con_empaque().filter(pk__in=lote_ids).select_related("especie", "ruta_proceso", "registrado_por").order_by("pk"))
+    lotes = list(lotes_con_empaque().filter(pk__in=lote_ids).select_related("especie", "ruta_proceso", "registrado_por", "terminado_por").order_by("pk"))
     aportes = list(ConsumoLote.objects.filter(lote_produccion_id__in=lote_ids).select_related("lote_produccion").order_by("pk"))
     cajas = list(cajas_con_inventario(cajas_con_peso()).filter(lote_produccion_id__in=lote_ids).select_related("registrado_por").prefetch_related(
         Prefetch("composiciones", queryset=ComposicionCaja.objects.select_related("presentacion").order_by("pk"))).order_by("pk"))
@@ -122,20 +125,26 @@ def ficha_integral(usuario, tipo, pk):
     bajas = list(BajaCaja.objects.filter(caja_id__in=caja_ids).select_related("registrado_por").order_by("fecha_hora_evento", "pk"))
     vinculados = {"Recepcion": recepciones.keys(), "DetalleRecepcion": detalle_ids,
         "OrigenSernapesca": {d.origen_sernapesca_id for d in detalles}, "PartidaProceso": partida_ids,
-        "LoteProduccion": lote_ids, "Caja": caja_ids, "Despacho": {d.despacho_id for d in despachos}}
+        "LoteProduccion": lote_ids, "Caja": caja_ids, "Despacho": {d.despacho_id for d in despachos},
+        "EventoProceso": [e.pk for e in eventos], "EstanciaPartida": [e.pk for e in frio],
+        "Pesaje": [p.pk for p in pesos], "MermaProceso": [m.pk for m in mermas]}
     vinculados[raiz.__class__.__name__] = set(vinculados.get(raiz.__class__.__name__, ())) | {raiz.pk}
     filtro_correcciones = Q(pk__in=[])
     for entidad, ids in vinculados.items():
         filtro_correcciones |= Q(entidad_afectada=entidad, identificador_registro__in=[str(i) for i in ids])
     correcciones = list(Correccion.objects.filter(filtro_correcciones).select_related("usuario").order_by("fecha_hora", "pk"))
-    entidades = {m.__name__: m for m in (*MODELOS.values(), DetalleRecepcion)}
+    entidades = {m.__name__: m for m in (*MODELOS.values(), DetalleRecepcion, EventoProceso, EstanciaPartida, Pesaje, MermaProceso)}
     nombres = {"PartidaProceso": "Seguimiento", "LoteProduccion": "Lote de producción",
                "OrigenSernapesca": "Origen Sernapesca", "DetalleRecepcion": "Detalle de recepción",
-               "Recepcion": "Recepción", "Caja": "Caja", "Despacho": "Despacho"}
+               "Recepcion": "Recepción", "Caja": "Caja", "Despacho": "Despacho",
+               "EventoProceso": "Etapa", "EstanciaPartida": "Túnel", "Pesaje": "Pesaje", "MermaProceso": "Merma"}
     for correccion in correcciones:
         correccion.entidad_visible = nombres.get(correccion.entidad_afectada, "Registro")
         campos = {f.name: str(f.verbose_name).capitalize() for f in entidades[correccion.entidad_afectada]._meta.fields} if correccion.entidad_afectada in entidades else {}
-        correccion.campo_visible = campos.get(correccion.campo, correccion.campo.replace("_", " ").capitalize())
+        correccion.campo_visible = ETIQUETAS_CORRECCIONES.get(
+            correccion.campo, campos.get(correccion.campo, correccion.campo.replace("_", " ").capitalize()))
+        correccion.anterior_visible = formatear_valor_correccion(correccion.campo, correccion.valor_anterior)
+        correccion.nuevo_visible = formatear_valor_correccion(correccion.campo, correccion.valor_nuevo)
     for p in partidas:
         p.ejecutadas, p.pesos_documentados, p.mermas_documentadas, p.frio_documentado = [], [], [], []
     for registros, atributo in ((eventos, "ejecutadas"), (pesos, "pesos_documentados"), (mermas, "mermas_documentadas"), (frio, "frio_documentado")):
@@ -163,35 +172,45 @@ def ficha_integral(usuario, tipo, pk):
     timeline = []
     def evento(fecha, clase, registro, responsable, texto, destino, orden):
         if fecha is not None:
-            titulo = f"{clase} #{registro}" if clase in ("Recepción", "Registro del lote", "Armado de caja", "Despacho") else clase
+            titulo = f"{clase} #{registro}" if clase in ("Armado de caja", "Despacho") else clase
             timeline.append(dict(fecha=fecha, clase=clase, titulo=titulo, identificador=registro, responsable=responsable,
                                  texto=texto, url=destino, orden=orden))
+    nombres_partida = {p.pk: p.nombre_corto for p in partidas}
+
+    def producto(partida_id):
+        return nombres_partida.get(partida_id, "Producto en proceso")
+
     for r in recepciones.values():
         evento(r.fecha_hora_recepcion, "Recepción", r.pk, r.registrado_por, r.observaciones, enlace("recepcion", r.pk), 0)
     for p in partidas:
         if p.partida_padre_id:
-            evento(p.creado_en, "División: seguimiento hijo", p.pk, p.creado_por, f"Padre #{p.partida_padre_id}; {p.cantidad_inicial_kg} kg", enlace("seguimiento", p.pk), 1)
+            evento(p.creado_en, "División", p.pk, p.creado_por, f"Se separó de {producto(p.partida_padre_id)}; {formatear_kg(p.cantidad_inicial_kg)}", enlace("seguimiento", p.pk), 1)
     for e in eventos:
-        texto = f"Seguimiento #{e.partida_id}: {e.tipo_proceso.nombre}. {e.observaciones}"
+        texto = f"{producto(e.partida_id)}: {e.tipo_proceso.nombre}. {e.observaciones}"
         evento(e.fecha_hora_inicio, "Inicio de operación", e.pk, e.iniciado_por, texto, enlace("seguimiento", e.partida_id), 2)
-        timeline[-1]["titulo"] = f"Inicio de {e.tipo_proceso.nombre.lower()} — Seguimiento #{e.partida_id}"
+        timeline[-1]["titulo"] = f"Inicio de {e.tipo_proceso.nombre.lower()} — {producto(e.partida_id)}"
         evento(e.fecha_hora_termino, "Fin de operación", e.pk, e.finalizado_por, texto, enlace("seguimiento", e.partida_id), 3)
         if e.fecha_hora_termino:
-            timeline[-1]["titulo"] = f"Fin de {e.tipo_proceso.nombre.lower()} — Seguimiento #{e.partida_id}"
+            timeline[-1]["titulo"] = f"Fin de {e.tipo_proceso.nombre.lower()} — {producto(e.partida_id)}"
     for lista, tipo_registro, clase in ((frio, "seguimiento", "Frío de proceso"), (almacenamiento, "caja", "Almacenamiento de caja")):
         for e in lista:
             destino_id = e.partida_id if tipo_registro == "seguimiento" else e.caja_id
-            texto = f"{tipo_registro.title()} #{destino_id}: {e.unidad_frio.nombre} ({e.unidad_frio.get_tipo_display()})"
+            quien = producto(destino_id) if tipo_registro == "seguimiento" else f"Caja #{destino_id}"
+            texto = f"{quien}: {e.unidad_frio.nombre} ({e.unidad_frio.get_tipo_display()})"
             evento(e.fecha_hora_ingreso, clase + " / ingreso", e.pk, e.ingresado_por, texto, enlace(tipo_registro, destino_id), 4)
             evento(e.fecha_hora_salida, clase + " / salida", e.pk, e.retirado_por, texto, enlace(tipo_registro, destino_id), 5)
     for e in pesos:
-        evento(e.fecha_hora_evento, "Pesaje", e.pk, e.registrado_por, f"Seguimiento #{e.partida_id}: {e.tipo_visible}, {e.peso_kg} kg", enlace("seguimiento", e.partida_id), 6)
+        evento(e.fecha_hora_evento, "Pesaje", e.pk, e.registrado_por, f"{producto(e.partida_id)}: {e.tipo_visible}, {formatear_kg(e.peso_kg)}", enlace("seguimiento", e.partida_id), 6)
     for e in mermas:
-        evento(e.fecha_hora_evento, e.get_tipo_display(), e.pk, e.registrado_por, f"Seguimiento #{e.partida_id}: {e.cantidad_kg} kg. {e.motivo}", enlace("seguimiento", e.partida_id), 7)
+        evento(e.fecha_hora_evento, e.get_tipo_display(), e.pk, e.registrado_por, f"{producto(e.partida_id)}: {formatear_kg(e.cantidad_kg)}. {e.motivo}", enlace("seguimiento", e.partida_id), 7)
+    codigos_lote = {e.pk: e.codigo_visible for e in lotes}
     for e in lotes:
         evento(e.creado_en, "Registro del lote", e.pk, e.registrado_por, e.codigo_visible, enlace("lote", e.pk), 8)
+        evento(e.terminado_en, "Lote terminado", e.pk, e.terminado_por,
+               f"{e.codigo_visible}: {formatear_kg(e.merma_cierre_kg)} sin encajar, a merma" if e.terminado_en else "",
+               enlace("lote", e.pk), 10)
     for e in cajas:
-        evento(e.fecha_armado, "Armado de caja", e.pk, e.registrado_por, f"Lote #{e.lote_produccion_id}", enlace("caja", e.pk), 9)
+        evento(e.fecha_armado, "Armado de caja", e.pk, e.registrado_por, f"Lote {codigos_lote.get(e.lote_produccion_id, '')}".strip(), enlace("caja", e.pk), 9)
     por_despacho = {raiz.pk: {"registro": raiz, "cajas": []}} if tipo == "despacho" else {}
     cajas_por_id = {c.pk: c for c in cajas}
     for d in despachos:

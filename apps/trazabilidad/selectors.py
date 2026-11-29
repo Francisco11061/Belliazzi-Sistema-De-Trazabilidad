@@ -10,18 +10,18 @@ from .models import (
 )
 
 SITUACIONES = (
-    ("DISPONIBLE", "Disponible"),
+    ("DISPONIBLE", "Esperando proceso"),
     ("EN_MANTENCION", "En cámara de mantención"),
     ("EN_PROCESO", "En proceso"),
-    ("EN_CONGELACION", "En congelación"),
-    ("PENDIENTE_PESAJE", "Pendiente de pesaje"),
+    ("EN_CONGELACION", "En túnel"),
+    ("PENDIENTE_PESAJE", "Falta peso final"),
     ("LISTA_PARA_EMPAQUE", "Lista para empaque"),
 )
 
 SITUACIONES_MERMA = {"EN_PROCESO", "EN_CONGELACION", "PENDIENTE_PESAJE"}
 ADVERTENCIA_PESO_SUPERIOR = (
-    "El peso postproceso supera la cantidad registrada al inicio de este seguimiento. "
-    "Verifique que el valor ingresado sea correcto."
+    "El peso final supera los kilos con que empezó el proceso. "
+    "Verifica que el valor ingresado sea correcto."
 )
 
 
@@ -154,14 +154,15 @@ def lotes_con_empaque():
     ).annotate(total_empacado=Case(
         When(historial_empaque_incompleto=True, then=Value(None)),
         default=F("peso_real_documentado"), output_field=decimal,
-    )).annotate(disponible_empacar=F("total_asignado") - F("total_empacado"))
+    )).annotate(disponible_empacar=F("total_asignado") - F("total_empacado")
+                - Coalesce(F("merma_cierre_kg"), Value(Decimal("0.00")), output_field=decimal))
 
 
 def cajas_con_trazabilidad():
     """Una rama por aporte real; consultas constantes al aumentar los orígenes."""
     aportes = ConsumoLote.objects.select_related(
         "partida__ruta_proceso", "partida__detalle_recepcion__recepcion",
-        "partida__detalle_recepcion__origen_sernapesca",
+        "partida__detalle_recepcion__origen_sernapesca", "partida__detalle_recepcion__especie",
     ).prefetch_related(
         Prefetch("partida__eventos", queryset=EventoProceso.objects.select_related("tipo_proceso").order_by("fecha_hora_inicio", "pk"), to_attr="eventos_qr"),
         Prefetch("partida__estancias_frio", queryset=EstanciaPartida.objects.select_related("unidad_frio").order_by("fecha_hora_ingreso", "pk"), to_attr="estancias_qr"),
@@ -174,7 +175,20 @@ def cajas_con_trazabilidad():
 
 
 def puede_crear_caja(lote):
-    return bool(lote.ruta_proceso_id and not lote.historial_empaque_incompleto and lote.disponible_empacar > 0)
+    return bool(lote.ruta_proceso_id and not lote.terminado_en and not lote.historial_empaque_incompleto
+                and lote.disponible_empacar > 0)
+
+
+def puede_terminar_lote(lote):
+    """Hay cajas y queda un resto sin encajar: se puede cerrar registrándolo como merma."""
+    return bool(not lote.terminado_en and lote.numero_cajas and not lote.historial_empaque_incompleto
+                and lote.disponible_empacar > 0)
+
+
+def puede_terminar_partida(partida):
+    """Ya aportó a algún lote y quedan kilos del peso final sin asignar."""
+    return bool(partida.situacion == "LISTA_PARA_EMPAQUE" and partida.numero_postprocesos == 1
+                and partida.asignado_lotes_kg > 0 and partida.disponible_lote_kg > 0)
 
 
 def resumen_pesajes_mermas(partida):
@@ -232,11 +246,11 @@ def resumen_procesamiento(partida):
     anteriores_completas = True
     abierta = any(e.etapa_ruta_id and e.fecha_hora_termino is None for e in eventos)
     filas = []
-    for etapa in etapas:
+    for indice, etapa in enumerate(etapas):
         evento = por_etapa.get(etapa.pk)
         completa = evento is not None and evento.fecha_hora_termino is not None
         filas.append({
-            "etapa": etapa, "evento": evento,
+            "etapa": etapa, "evento": evento, "siguiente": etapas[indice + 1] if indice + 1 < len(etapas) else None,
             "estado": "COMPLETADA" if completa else "EN CURSO" if evento else "PENDIENTE",
             "puede_iniciar": partida.situacion == "EN_PROCESO" and anteriores_completas and not abierta and evento is None,
             "puede_finalizar": partida.situacion == "EN_PROCESO" and evento is not None and not completa,

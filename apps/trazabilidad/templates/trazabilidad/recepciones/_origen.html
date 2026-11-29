@@ -5,6 +5,9 @@
         {% for campo in origen.campos_origen %}{% include "trazabilidad/recepciones/_campo.html" %}{% endfor %}
         <fieldset data-datos-proveedor class="min-w-0" {% if not origen.mostrar_proveedor %}hidden disabled{% endif %}>
             {% include "trazabilidad/recepciones/_campo.html" with campo=origen.proveedor %}
+            <datalist id="proveedores-guardados"></datalist>
+            {{ proveedores_guardados|json_script:"datos-proveedores-guardados" }}
+            <p data-aviso-proveedor aria-live="polite" class="mt-2 text-sm text-slate-600"></p>
         </fieldset>
     </div>
     <fieldset data-datos-embarcacion class="mt-6 min-w-0 rounded-xl border border-slate-200 p-4 sm:p-5">
@@ -14,5 +17,6 @@
         </div>
         <datalist id="embarcaciones-guardadas"></datalist>
         {{ embarcaciones_guardadas|json_script:"datos-embarcaciones-guardadas" }}
+        <p data-aviso-embarcacion aria-live="polite" class="mt-4 text-sm text-slate-600"></p>
     </fieldset>
 </section>
