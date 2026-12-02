@@ -1,0 +1,49 @@
+{% load static %}<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Etiquetas de {{ cajas|length }} caja{{ cajas|length|pluralize }} | Pesquera Belliazzi</title>
+    <link rel="stylesheet" href="{% static 'trazabilidad/etiqueta.css' %}">
+    <style>@media print { .etiqueta { break-after: page; } .etiqueta:last-child { break-after: auto; } }</style>
+</head>
+<body>
+    <nav class="no-print" aria-label="Acciones de impresión">
+        {% with primera=cajas.0 %}{% if primera %}<a href="{% url 'producto_terminado:detalle_lote' primera.lote_produccion_id %}">← Volver al lote</a>{% else %}<a href="{% url 'producto_terminado:lista_cajas' %}">← Volver a cajas</a>{% endif %}{% endwith %}
+        <span class="ayuda">{{ cajas|length }} etiqueta{{ cajas|length|pluralize }}, una por página</span>
+        <button type="button" id="imprimir">Imprimir</button>
+    </nav>
+    <main>
+        {% for caja in cajas %}
+        <article class="etiqueta" aria-label="Etiqueta de Caja #{{ caja.pk }}">
+            <header><p>PESQUERA BELLIAZZI</p><h1>Caja #{{ caja.pk }}</h1></header>
+            <img data-qr src="{% url 'producto_terminado:caja_qr_png' caja.pk %}" alt="QR de Caja #{{ caja.pk }}" width="288" height="288">
+            <dl>
+                <div><dt>Especie</dt><dd>{{ caja.lote_produccion.especie.nombre }}</dd></div>
+                <div><dt>Lote</dt><dd>{{ caja.lote_produccion.codigo_visible }}</dd></div>
+                <div><dt>Peso neto</dt><dd>{% if caja.peso_neto_kg != None %}{{ caja.peso_neto_kg|num }} kg{% else %}Sin peso documentado{% endif %}</dd></div>
+                <div><dt>Elaboración</dt><dd>{{ caja.lote_produccion.fecha_elaboracion|date:"d/m/Y" }}</dd></div>
+                {% if caja.lote_produccion.fecha_vencimiento %}<div><dt>Vencimiento</dt><dd>{{ caja.lote_produccion.fecha_vencimiento|date:"d/m/Y" }}</dd></div>{% endif %}
+            </dl>
+        </article>
+        {% empty %}<p class="ayuda">No se encontraron las cajas indicadas.</p>
+        {% endfor %}
+    </main>
+    <script>
+    (function () {
+        var boton = document.getElementById('imprimir');
+        function imprimir() { window.print(); }
+        if (boton) boton.addEventListener('click', imprimir);
+        // Abre el diálogo de impresión cuando cargaron todos los QR.
+        var qrs = Array.prototype.slice.call(document.querySelectorAll('img[data-qr]'));
+        if (!qrs.length) return;
+        var pendientes = qrs.length;
+        function listo() { pendientes -= 1; if (pendientes === 0) setTimeout(imprimir, 150); }
+        qrs.forEach(function (qr) {
+            if (qr.complete && qr.naturalWidth) listo();
+            else { qr.addEventListener('load', listo, { once: true }); qr.addEventListener('error', listo, { once: true }); }
+        });
+    })();
+    </script>
+</body>
+</html>

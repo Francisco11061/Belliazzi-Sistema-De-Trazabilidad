@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% load i18n %}
+{% block title %}Cajas registradas | Pesquera Belliazzi{% endblock %}
+{% block page_title %}Producto terminado / Cajas registradas{% endblock %}
+{% block content %}{% language "es" %}
+<div class="w-full min-w-0 space-y-6">
+    <header><h1 class="mt-4 text-2xl font-semibold md:text-3xl">{{ cajas|length }} caja{{ cajas|length|pluralize }} registrada{{ cajas|length|pluralize }}</h1><p class="mt-2 font-medium">Lote {{ lote.codigo_visible }}</p><p class="mt-1 text-sm text-slate-600">{{ lote.especie.nombre }} · quedan {{ lote.disponible_empacar|num }} kg disponibles para empacar</p></header>
+    <div class="flex flex-col gap-3 sm:flex-row">
+        {% if cajas %}<a href="{% url 'producto_terminado:imprimir_cajas_qr' %}?cajas={{ ids }}" class="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-cyan-700 px-5 py-3 text-sm font-semibold text-white hover:bg-cyan-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700"><svg width="18" height="18" class="h-[18px] w-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V3h12v6M6 18H4v-7h16v7h-2M7 14h10v7H7z"/></svg>Imprimir todas las etiquetas</a>{% endif %}
+        {% if puede_crear_caja %}<a href="{% url 'producto_terminado:crear_varias_cajas' lote.pk %}" class="rounded-lg border border-cyan-700 px-5 py-3 text-center text-sm font-medium text-cyan-700 hover:bg-cyan-50">Armar más cajas</a>{% endif %}
+        <a href="{% url 'producto_terminado:detalle_lote' lote.pk %}" class="rounded-lg border border-slate-300 px-5 py-3 text-center text-sm text-slate-700 hover:bg-slate-50">Volver al lote</a>
+    </div>
+    <ul class="grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {% for caja in cajas %}
+        <li class="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <h2 class="text-lg font-semibold">Caja #{{ caja.pk }}</h2>
+            <p class="mt-1 text-sm text-slate-600">{% if caja.peso_neto_kg != None %}{{ caja.peso_neto_kg|num }} kg netos{% endif %}{% if caja.peso_teorico_kg != None %} · teórico {{ caja.peso_teorico_kg|num }} kg{% endif %}</p>
+            <img src="{% url 'producto_terminado:caja_qr_png' caja.pk %}" alt="QR de Caja #{{ caja.pk }}" width="160" height="160" loading="lazy" class="mt-4 h-auto w-48 max-w-full rounded-lg border border-slate-200 bg-white">
+            <a href="{% url 'producto_terminado:detalle_caja' caja.pk %}" class="mt-4 inline-flex rounded-lg border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">Ver caja</a>
+        </li>
+        {% empty %}<li class="rounded-2xl border border-slate-200 bg-white p-5 text-sm text-slate-600">No se encontraron las cajas indicadas.</li>
+        {% endfor %}
+    </ul>
+</div>
+{% endlanguage %}{% endblock %}
