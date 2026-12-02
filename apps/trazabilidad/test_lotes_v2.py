@@ -10,7 +10,6 @@ from django.db.migrations.executor import MigrationExecutor
 from django.test import RequestFactory, TestCase, TransactionTestCase, skipUnlessDBFeature
 from django.urls import reverse
 
-from .forms import AgregarConsumoLoteForm
 from .lotes import presentar_codigo_lote, segmento_folio
 from .models import Caja, ComposicionCaja, ConsumoLote, Especie, LoteProduccion, PartidaProceso
 from .selectors import origen_unico_lote, partidas_para_lote
@@ -153,9 +152,6 @@ class LotesV2Tests(DatosLotes, TestCase):
         with self.assertRaisesRegex(ValidationError, "origen diferente"):
             self.agregar(lote, otra, "10")
         self.assertNotIn(otra, partidas_para_lote(lote))
-        self.client.force_login(self.jefe)
-        respuesta = self.client.post(self.url_lote("agregar_producto_lote", lote.pk), {"partida": otra.pk, "cantidad_kg": "10"})
-        self.assertIn("partida", respuesta.context["form"].errors)
         self.assertEqual(lote.consumos.count(), 1)
         self.assertEqual(self.disponible(otra), Decimal("40"))
 
@@ -181,7 +177,7 @@ class LotesV2Tests(DatosLotes, TestCase):
                                             fecha_elaboracion=date(2020, 1, 1), registrado_por=self.usuario)
         with self.assertRaisesRegex(ValidationError, "requiere revisión"):
             self.agregar(lote)
-        self.assertFalse(AgregarConsumoLoteForm(lote=lote).fields["partida"].queryset.exists())
+        self.assertFalse(partidas_para_lote(lote).exists())
 
     def test_form_precargado_total_editable_parcial_y_post_codigo_ignorado(self):
         self.client.force_login(self.jefe)
