@@ -1,2 +1,70 @@
-{% extends 'base.html' %}{% block page_title %}Consulta de trazabilidad{% endblock %}
-{% block content %}<div class="space-y-5"><h1 class="text-2xl font-semibold">Consulta de trazabilidad</h1><form class="rounded-xl border border-slate-200 bg-white p-5">{% include 'trazabilidad/rutas/_campos.html' %}<button class="mt-4 min-h-11 rounded-lg bg-cyan-700 px-4 text-white">Buscar</button></form>{% if page_obj != None %}<ul class="space-y-3">{% for registro in page_obj %}<li class="rounded-xl border border-slate-200 bg-white p-4"><a href="{% url 'trazabilidad:ficha_integral' tipo registro.pk %}" class="inline-flex min-h-11 items-center break-words font-semibold text-cyan-700 underline">{{ registro }} · ID {{ registro.pk }}</a>{% if tipo == 'origen' %}<p>{{ registro.proveedor|default:'Proveedor no documentado' }}</p>{% endif %}</li>{% empty %}<li role="status">Sin coincidencias. Revisa el identificador y su tipo.</li>{% endfor %}</ul>{% include 'components/_paginacion.html' with page=page_obj %}{% endif %}</div>{% endblock %}
+{% extends 'base.html' %}
+{% block title %}Consulta de trazabilidad | Pesquera Belliazzi{% endblock %}
+{% block page_title %}Consulta de trazabilidad{% endblock %}
+{% block content %}
+<div class="w-full min-w-0 space-y-6">
+    <header class="min-w-0">
+        <h1 class="text-2xl font-semibold tracking-tight md:text-3xl">Consulta de trazabilidad</h1>
+        <p class="mt-2 text-sm text-slate-600">Busca por identificador o elige un registro de la lista para ver su historia completa, desde el origen hasta el despacho.</p>
+    </header>
+    <form method="get" action="{% url 'trazabilidad:consulta_integral' %}" data-consulta-form class="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6 [&_input]:block [&_input]:w-full [&_input]:min-w-0 [&_input]:max-w-full [&_input]:rounded-lg [&_input]:border-slate-300 [&_select]:block [&_select]:w-full [&_select]:min-w-0 [&_select]:rounded-lg [&_select]:border-slate-300 [&_input:focus]:border-cyan-600 [&_input:focus]:ring-cyan-600 [&_select:focus]:border-cyan-600 [&_select:focus]:ring-cyan-600">
+        {% for error in form.non_field_errors %}<p role="alert" class="mb-5 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">{{ error }}</p>{% endfor %}
+        <div class="grid min-w-0 gap-4 sm:grid-cols-2">
+            {% include 'trazabilidad/recepciones/_campo.html' with campo=form.tipo %}
+            {% include 'trazabilidad/recepciones/_campo.html' with campo=form.q %}
+        </div>
+        <div class="mt-4 grid min-w-0 gap-4 sm:grid-cols-3">
+            {% include 'trazabilidad/recepciones/_campo.html' with campo=form.especie %}
+            {% include 'trazabilidad/recepciones/_campo.html' with campo=form.desde %}
+            {% include 'trazabilidad/recepciones/_campo.html' with campo=form.hasta %}
+        </div>
+        <div class="mt-5 flex flex-col gap-3 sm:flex-row">
+            <button type="submit" class="rounded-lg bg-cyan-700 px-5 py-3 text-sm font-semibold text-white hover:bg-cyan-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-600">Buscar</button>
+            <a href="{% url 'trazabilidad:consulta_integral' %}{% if tipo %}?tipo={{ tipo }}{% endif %}" class="rounded-lg border border-slate-300 px-5 py-3 text-center text-sm font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-cyan-600">Limpiar</a>
+        </div>
+    </form>
+    {% if page_obj %}
+    <p class="text-sm text-slate-600" role="status">{{ page_obj.paginator.count }} registro{{ page_obj.paginator.count|pluralize }}{% if filtrado %} encontrado{{ page_obj.paginator.count|pluralize }}{% endif %} · {{ nombre_tipo }}{% if not filtrado %} · los más recientes primero{% endif %}</p>
+    <section aria-label="Registros: {{ nombre_tipo }}" class="min-w-0 rounded-2xl border border-slate-200 bg-white shadow-sm">
+        {% if filas %}
+        <div class="relative overflow-x-auto rounded-2xl focus-visible:outline-2 focus-visible:outline-cyan-600" tabindex="0" role="region" aria-label="Tabla de {{ nombre_tipo|lower }}">
+            <table class="w-full min-w-[48rem] text-left text-sm">
+                <thead class="border-b border-slate-200 bg-slate-50 text-slate-600">
+                    <tr>{% for columna in columnas %}<th scope="col" class="px-5 py-4 font-medium{% if forloop.last %} text-right{% endif %}">{{ columna }}</th>{% endfor %}<th scope="col" class="px-5 py-4 font-medium"><span class="sr-only">Acciones</span></th></tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                    {% for fila in filas %}
+                    <tr data-row-link class="cursor-pointer hover:bg-slate-50">
+                        {% for principal, secundario in fila.celdas %}
+                            {% if forloop.first %}<th scope="row" class="px-5 py-4 font-medium whitespace-nowrap">{{ principal }}{% if secundario %}<span class="block font-normal text-slate-600">{{ secundario }}</span>{% endif %}</th>
+                            {% else %}<td class="px-5 py-4{% if forloop.last %} text-right whitespace-nowrap tabular-nums{% elif forloop.counter == 4 %} whitespace-nowrap{% endif %}">{{ principal }}{% if secundario %}<span class="block text-slate-600">{{ secundario }}</span>{% endif %}</td>{% endif %}
+                        {% endfor %}
+                        <td class="px-5 py-4"><a data-detail-link href="{{ fila.url }}" class="inline-flex items-center justify-center rounded-lg border border-cyan-700 bg-white px-3 py-2 font-medium whitespace-nowrap text-cyan-700 hover:bg-cyan-50 focus-visible:outline-2 focus-visible:outline-cyan-600">Ver trazabilidad<span class="sr-only"> de {{ fila.celdas.0.0 }}</span></a></td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% endif %}
+    </section>
+    {% include 'components/_paginacion.html' with page=page_obj %}
+    {% elif page_obj is not None %}
+    <div class="rounded-2xl border border-slate-200 bg-white px-6 py-12 text-center shadow-sm" role="status">
+        <p class="text-sm text-slate-600">{% if filtrado %}Sin coincidencias. Revisa el identificador, su tipo o los filtros.{% else %}Todavía no hay registros de este tipo.{% endif %}</p>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}
+{% block extra_js %}
+<script>
+    (() => {
+        const tipo = document.querySelector('[data-consulta-tipo]');
+        if (!tipo) return;
+        tipo.addEventListener('change', () => {
+            const form = tipo.form;
+            form.elements.q.value = '';
+            form.requestSubmit();
+        });
+    })();
+</script>
+{% endblock %}
