@@ -34,16 +34,15 @@ from .services import (
     iniciar_etapa_proceso, retirar_de_tunel,
 )
 from .forms import PesoPostprocesoForm, MermaProcesoForm
-from .forms import CrearLoteForm, AgregarConsumoLoteForm, LoteFiltroForm
+from .forms import CrearLoteForm, LoteFiltroForm
 from .selectors import partidas_con_disponibilidad, puede_asignar_lote, lotes_con_totales
 from .seguimiento_operativo import CATEGORIAS, seguimientos_operativos
-from .services import crear_lote_produccion, agregar_consumo_lote, dar_por_terminada_partida, dar_por_terminado_lote
+from .services import crear_lote_produccion, dar_por_terminada_partida, dar_por_terminado_lote
 from .forms import ComposicionCajaFormSet, CajaFiltroForm, CajaForm, SeleccionarLoteCajaForm
 from .constantes import CAMPOS_EMBARCACION, ORIGEN_COMERCIALIZADORA, ORIGEN_EMBARCACION, PESO_MAXIMO_CAJA_KG
 from .models import LoteProduccion, PresentacionBolsa
 from .selectors import lotes_con_empaque, cajas_con_peso, puede_crear_caja, puede_terminar_lote, puede_terminar_partida
 from .selectors import cajas_con_trazabilidad
-from .selectors import origen_unico_lote
 from .models import Caja
 from .qr import generar_png_qr_caja
 from apps.inventario.selectors import almacenamiento_caja, cajas_con_inventario
@@ -611,7 +610,6 @@ def detalle_lote(request, pk):
     return render(request, "trazabilidad/lotes/detalle.html", {
         "lote": lote,
         "puede_crear_caja": puede_crear_caja(lote),
-        "puede_agregar_producto": bool(lote.ruta_proceso_id and not lote.terminado_en and origen_unico_lote(lote) is not None),
         "puede_terminar": puede_terminar_lote(lote),
         "cajas": cajas_con_peso().filter(lote_produccion=lote).order_by("pk"),
         "consumos": lote.consumos.select_related(
@@ -636,24 +634,6 @@ def crear_lote(request, pk):
             return redirect("producto_terminado:detalle_lote", pk=lote.pk)
     return render(request, "trazabilidad/lotes/crear.html", {
         "partida": partida, "form": form, "compatible": puede_asignar_lote(partida),
-    })
-
-
-@jefe_o_encargada_requerido
-@require_http_methods(["GET", "POST"])
-def agregar_producto_lote(request, pk):
-    lote = get_object_or_404(lotes_con_totales(), pk=pk)
-    form = AgregarConsumoLoteForm(request.POST if request.method == "POST" else None, lote=lote)
-    if request.method == "POST" and form.is_valid():
-        try:
-            agregar_consumo_lote(lote=lote, usuario=request.user, **form.cleaned_data)
-        except ValidationError as error:
-            form.add_error(None, error.messages)
-        else:
-            messages.success(request, "Producto agregado al lote.")
-            return redirect("producto_terminado:detalle_lote", pk=lote.pk)
-    return render(request, "trazabilidad/lotes/agregar.html", {
-        "lote": lote, "form": form, "hay_seguimientos": form.fields["partida"].queryset.exists(),
     })
 
 

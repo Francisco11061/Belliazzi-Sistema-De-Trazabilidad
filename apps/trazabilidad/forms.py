@@ -10,7 +10,6 @@ from .formato import formatear_kg
 from .models import Correccion, Especie, UnidadFrio, RutaProceso, EtapaRutaProceso, Pesaje, MermaProceso
 from .selectors import SITUACIONES
 from .models import LoteProduccion, ConsumoLote
-from .selectors import partidas_para_lote
 from .models import PresentacionBolsa
 from .constantes import CAMPOS_EMBARCACION, ORIGEN_COMERCIALIZADORA, PESO_MAXIMO_CAJA_KG, TIPOS_ORIGEN
 
@@ -400,21 +399,6 @@ class CrearLoteForm(CantidadLoteForm):
         if inicio and fin and fin < inicio:
             self.add_error("fecha_vencimiento", "La fecha de vencimiento no puede ser anterior a la elaboración.")
         return datos
-
-
-class SeguimientoLoteChoiceField(forms.ModelChoiceField):
-    def label_from_instance(self, partida):
-        disponible = partida.disponible_lote_kg
-        return f"{partida.especie_nombre} · {partida.procedencia} · {formatear_kg(disponible)} disponibles"
-
-
-class AgregarConsumoLoteForm(CantidadLoteForm):
-    partida = SeguimientoLoteChoiceField(queryset=partidas_para_lote(), label="Producto")
-    field_order = ["partida", "cantidad_kg"]
-
-    def __init__(self, *args, lote, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.fields["partida"].queryset = partidas_para_lote(lote)
 
 
 class LoteFiltroForm(forms.Form):

@@ -38,7 +38,7 @@ class MatrizPermisosTests(DatosQR, TestCase):
             ("nueva_recepcion", [], "get"), ("detalle_recepcion", [recepcion], "get"),
             ("restos", [], "get"), ("terminar_partida", [p], "post")])
         grupo("producto_terminado", ("ENCARGADA", "JEFE"), [("lista_lotes", [], "get"),
-            ("detalle_lote", [l], "get"), ("crear_lote", [p], "get"), ("agregar_producto_lote", [l], "get"),
+            ("detalle_lote", [l], "get"), ("crear_lote", [p], "get"),
             ("terminar_lote", [l], "post")])
         grupo("inventario", ("ENCARGADA", "JEFE"), [("lista_despachos", [], "get"),
             ("crear_despacho", [], "get"), ("detalle_despacho", [self.despacho.pk], "get")])

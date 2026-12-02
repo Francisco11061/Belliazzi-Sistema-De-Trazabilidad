@@ -16,7 +16,7 @@ class PermisosLotesCajasTests(DatosCajas, TestCase):
             usuario = Usuario.objects.create_user(username=f"ux_{codigo}", rol=Rol.objects.get(codigo=codigo))
             self.client.force_login(usuario)
             lotes = [self.url_lote("lista_lotes"), self.url_lote("detalle_lote", self.lote.pk),
-                     self.url_lote("crear_lote", self.partida.pk), self.url_lote("agregar_producto_lote", self.lote.pk)]
+                     self.url_lote("crear_lote", self.partida.pk)]
             with self.subTest(rol=codigo):
                 for url in lotes:
                     self.assertEqual(self.client.get(url).status_code, 403 if codigo == "OPERARIA" else 200)

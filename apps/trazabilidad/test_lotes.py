@@ -10,11 +10,11 @@ from django.db import IntegrityError, close_old_connections, connection, connect
 from django.db.models import Sum
 from django.test import RequestFactory, TestCase, TransactionTestCase, skipUnlessDBFeature
 from django.test.utils import CaptureQueriesContext
-from django.urls import reverse
+from django.urls import NoReverseMatch, reverse
 from django.utils import timezone
 
 from apps.usuarios.models import Rol, Usuario
-from .forms import AgregarConsumoLoteForm, CrearLoteForm
+from .forms import CrearLoteForm
 from .models import ConsumoLote, EstanciaPartida, LoteProduccion, PartidaProceso, Pesaje
 from .selectors import lotes_con_totales, partidas_con_disponibilidad, partidas_para_lote
 from .services import (
@@ -290,14 +290,12 @@ class LotesTests(DatosLotes, TestCase):
         self.assertContains(respuesta, "Sin ruta documentada")
         self.assertNotContains(respuesta, ">Agregar producto</a>")
 
-    def test_form_agregar_solo_compatibles_disponibles_no_repetidos(self):
+    def test_selector_agregar_solo_compatibles_disponibles_no_repetidos(self):
         lote = self.crear_lote()
         compatible = self.otra_lista()
         self.otra_lista(ruta=self.crear_ruta(nombre="Otra ruta"))
         self.crear_partida()
-        form = AgregarConsumoLoteForm(lote=lote)
-        self.assertEqual([p.pk for p in form.fields["partida"].queryset], [compatible.pk])
-        self.assertIn("40 kg disponibles", str(form["partida"]))
+        self.assertEqual([p.pk for p in partidas_para_lote(lote)], [compatible.pk])
 
     def test_detalle_lote_muestra_origenes(self):
         lote = self.crear_lote()
@@ -344,13 +342,11 @@ class LotesTests(DatosLotes, TestCase):
             self.assertEqual(lote.registrado_por, usuario)
             self.assertEqual(self.client.get(self.url_lote("lista_lotes")).status_code, 200)
             self.assertEqual(self.client.get(respuesta.url).status_code, 200)
-            self.assertEqual(self.client.post(self.url_lote("agregar_producto_lote", lote.pk),
-                                             {"partida": self.partida.pk, "cantidad_kg": "1"}).status_code, 302)
 
     def test_anonimo_redirige_login_y_rol_ajeno_no_opera(self):
         lote = self.crear_lote()
         urls = [self.url_lote("lista_lotes"), self.url_lote("detalle_lote", lote.pk),
-                self.url_lote("crear_lote", self.partida.pk), self.url_lote("agregar_producto_lote", lote.pk)]
+                self.url_lote("crear_lote", self.partida.pk)]
         for url in urls:
             self.assertEqual(self.client.get(url).status_code, 302)
             self.assertEqual(self.client.post(url).status_code, 302)
@@ -377,15 +373,16 @@ class LotesTests(DatosLotes, TestCase):
         for cantidad in ("0", "-1", "1.001"):
             self.assertFalse(CrearLoteForm(self.datos_form(cantidad=cantidad)).is_valid())
 
-    def test_post_agregar_incompatible_o_duplicado_no_escribe(self):
+    def test_agregar_producto_no_esta_disponible_en_la_interfaz(self):
+        # Cada lote se crea desde un solo producto procesado; no se suman otros desde la interfaz.
         lote = self.crear_lote()
-        otra = self.otra_lista(ruta=self.crear_ruta(nombre="Incompatible"))
+        self.otra_lista()
         self.client.force_login(self.jefe)
-        for partida in (self.partida, otra):
-            respuesta = self.client.post(self.url_lote("agregar_producto_lote", lote.pk),
-                                         {"partida": partida.pk, "cantidad_kg": "1"})
-            self.assertEqual(respuesta.status_code, 200)
-            self.assertIn("partida", respuesta.context["form"].errors)
+        respuesta = self.client.get(self.url_lote("detalle_lote", lote.pk))
+        self.assertNotContains(respuesta, "Agregar producto")
+        self.assertEqual(self.client.get(f"/producto-terminado/lotes/{lote.pk}/agregar/").status_code, 404)
+        with self.assertRaises(NoReverseMatch):
+            reverse("producto_terminado:agregar_producto_lote", args=[lote.pk])
         self.assertEqual(lote.consumos.count(), 1)
 
     def test_busqueda_paginacion_y_no_n_mas_uno(self):
