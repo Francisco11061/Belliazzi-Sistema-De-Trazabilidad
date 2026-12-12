@@ -1,0 +1,5 @@
+<div data-peso-caja class="min-w-0">
+    <label for="{{ fila.peso_neto_kg.id_for_label }}" class="block text-sm font-medium">Caja {{ numero }} · peso neto real (kg)</label>
+    <input type="number" name="{{ fila.peso_neto_kg.html_name }}" id="{{ fila.peso_neto_kg.id_for_label }}" step="0.01" min="0.01" max="{{ peso_maximo_caja_kg|stringformat:'s' }}" value="{{ fila.peso_neto_kg.value|default_if_none:'' }}" class="mt-2"{% if fila.peso_neto_kg.errors %} aria-invalid="true"{% endif %}>
+    {% for error in fila.peso_neto_kg.errors %}<p class="mt-1 text-sm text-red-700">{{ error }}</p>{% endfor %}
+</div>

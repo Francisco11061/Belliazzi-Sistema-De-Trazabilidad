@@ -686,6 +686,26 @@ def crear_caja(*, lote, composiciones, peso_neto_kg, usuario):
     return caja
 
 
+@transaction.atomic
+def crear_varias_cajas(*, lote, composiciones, pesos, usuario):
+    """Arma varias cajas con la misma composición, cada una con su peso neto real. Todo o nada."""
+    pesos = list(pesos)
+    if not pesos:
+        raise ValidationError("Indica al menos una caja.")
+    bloqueado = LoteProduccion.objects.select_for_update().filter(pk=lote.pk).first()
+    if bloqueado is None:
+        raise ValidationError("El lote no existe.")
+    disponible = lotes_con_empaque().get(pk=lote.pk).disponible_empacar
+    total = sum(pesos, Decimal("0.00"))
+    if disponible is not None and total > disponible:
+        raise ValidationError(
+            f"Las {len(pesos)} cajas suman {formatear_kg(total)} y el lote tiene "
+            f"{formatear_kg(disponible)} disponibles para empacar.")
+    composiciones = list(composiciones)
+    return [crear_caja(lote=bloqueado, composiciones=composiciones, peso_neto_kg=peso, usuario=usuario)
+            for peso in pesos]
+
+
 MOTIVO_RESTO_EMPAQUE = "Resto de empaque al dar por terminado"
 
 

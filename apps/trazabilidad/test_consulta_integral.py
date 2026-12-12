@@ -1,3 +1,4 @@
+from datetime import timedelta
 from decimal import Decimal
 from django.core.exceptions import PermissionDenied
 from django.db import connection
@@ -9,8 +10,9 @@ from apps.usuarios.models import Rol, Usuario
 from apps.inventario.models import EstanciaCaja, DetalleDespacho, BajaCaja
 from apps.inventario.services import ingresar_caja, registrar_baja
 from apps.inventario.test_despachos import DatosDespacho
+from .consulta_explorar import explorar_integral
 from .consulta_integral import buscar_integral, ficha_integral
-from .models import PartidaProceso, ConsumoLote, Correccion, Caja, LoteProduccion
+from .models import PartidaProceso, ConsumoLote, Correccion, Caja, Especie, LoteProduccion
 from .services import _dividir_partida, enviar_a_tunel, retirar_de_tunel, registrar_peso_postproceso
 
 
@@ -181,3 +183,51 @@ class ConsultaIntegralTests(DatosDespacho, TestCase):
         self.assertEqual(self.client.post(url, {}).status_code, 405)
         despues = (PartidaProceso.objects.count(), ConsumoLote.objects.count(), Caja.objects.count(), EstanciaCaja.objects.count(), DetalleDespacho.objects.count(), BajaCaja.objects.count())
         self.assertEqual(antes, despues)
+
+    def test_listado_sin_identificador_filtros_y_paginacion(self):
+        despacho = self.despachar(destino="Pescadería del Puerto")
+        url = reverse("trazabilidad:consulta_integral")
+        detalle = self.partida.detalle_recepcion
+        esperados = {"origen": detalle.origen_sernapesca_id, "recepcion": detalle.recepcion_id,
+                     "seguimiento": self.partida.pk, "lote": self.lote.pk, "caja": self.registro.pk,
+                     "despacho": despacho.pk}
+        for tipo, pk in esperados.items():
+            with self.subTest(tipo=tipo):
+                respuesta = self.client.get(url, {"tipo": tipo})
+                self.assertEqual(respuesta.status_code, 200)
+                self.assertContains(respuesta, reverse("trazabilidad:ficha_integral", args=[tipo, pk]))
+                self.assertEqual(len(respuesta.context["columnas"]), 5)
+        # Sin parámetros se muestra el primer tipo, ya listado.
+        self.assertIsNotNone(self.client.get(url).context["page_obj"])
+        # Texto libre más allá del número exacto: destino del despacho.
+        self.assertContains(self.client.get(url, {"tipo": "despacho", "q": "del puerto"}),
+                            reverse("trazabilidad:ficha_integral", args=["despacho", despacho.pk]))
+        self.assertEqual(self.client.get(url, {"tipo": "despacho", "q": "no existe"}).context["page_obj"].paginator.count, 0)
+        # Especie y fechas.
+        otra = Especie.objects.exclude(pk=self.lote.especie_id).first() or Especie.objects.create(nombre="Otra especie")
+        self.assertEqual(self.client.get(url, {"tipo": "caja", "especie": otra.pk}).context["page_obj"].paginator.count, 0)
+        manana = timezone.localdate() + timedelta(days=1)
+        self.assertEqual(self.client.get(url, {"tipo": "caja", "desde": manana.isoformat()}).context["page_obj"].paginator.count, 0)
+        hoy = timezone.localdate().isoformat()
+        self.assertGreater(self.client.get(url, {"tipo": "caja", "hasta": hoy}).context["page_obj"].paginator.count, 0)
+        invalida = self.client.get(url, {"tipo": "caja", "desde": hoy, "hasta": (timezone.localdate() - timedelta(days=1)).isoformat()})
+        self.assertIsNone(invalida.context["page_obj"])
+        self.assertContains(invalida, "Hasta debe ser igual o posterior a Desde.")
+        # Paginación de 20 en 20, los más recientes primero y con consultas constantes.
+        with CaptureQueriesContext(connection) as pocas:
+            self.client.get(url, {"tipo": "caja"})
+        for i in range(25):
+            Caja.objects.create(lote_produccion=self.lote, peso_neto_kg=Decimal("10"), fecha_armado=timezone.now(), registrado_por=self.usuario)
+        with CaptureQueriesContext(connection) as muchas:
+            pagina = self.client.get(url, {"tipo": "caja", "page": 2}).context["page_obj"]
+        self.assertEqual(len(pocas), len(muchas))
+        self.assertEqual(pagina.paginator.count, 26)
+        self.assertEqual(len(pagina), 6)
+        primera = self.client.get(url, {"tipo": "caja"}).context["page_obj"]
+        self.assertEqual(primera[0].pk, Caja.objects.order_by("-fecha_armado", "-pk").first().pk)
+
+    def test_listado_exige_jefe_o_encargada(self):
+        self.client.force_login(self.usuario)
+        self.assertEqual(self.client.get(reverse("trazabilidad:consulta_integral"), {"tipo": "caja"}).status_code, 403)
+        with self.assertRaises(PermissionDenied):
+            explorar_integral(self.usuario, "caja")

@@ -456,8 +456,16 @@ class BaseComposicionCajaFormSet(BaseFormSet):
 
 
 ComposicionCajaFormSet = formset_factory(
-    ComposicionCajaForm, formset=BaseComposicionCajaFormSet, extra=2, can_delete=True,
+    ComposicionCajaForm, formset=BaseComposicionCajaFormSet, extra=1, can_delete=True,
     max_num=50, validate_max=True, absolute_max=100,
+)
+
+MAXIMO_CAJAS_POR_TANDA = 50
+
+# Armar varias cajas iguales: una fila por caja con su peso neto real.
+PesoCajaFormSet = formset_factory(
+    CajaForm, extra=0, min_num=1, validate_min=True,
+    max_num=MAXIMO_CAJAS_POR_TANDA, validate_max=True, absolute_max=MAXIMO_CAJAS_POR_TANDA + 10,
 )
 
 

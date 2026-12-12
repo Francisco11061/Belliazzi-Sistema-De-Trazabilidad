@@ -4,7 +4,7 @@
 {% block page_title %}Producto terminado / Nueva caja{% endblock %}
 {% block content %}{% language "es" %}
 <div class="w-full min-w-0 w-full space-y-6">
-    <header><h1 class="mt-4 text-2xl font-semibold md:text-3xl">Nueva caja</h1><p class="mt-2 font-medium">Lote {{ lote.codigo_visible }}</p><p class="mt-1 text-sm text-slate-600">{{ lote.especie.nombre }} · {{ lote.ruta_proceso.nombre|default:"Sin ruta documentada" }}</p></header>
+    <header><h1 class="mt-4 text-2xl font-semibold md:text-3xl">Nueva caja</h1><p class="mt-2 font-medium">Lote {{ lote.codigo_visible }}</p><p class="mt-1 text-sm text-slate-600">{{ lote.especie.nombre }} · {{ lote.ruta_proceso.nombre|default:"Sin ruta documentada" }}</p>{% if compatible %}<a href="{% url 'producto_terminado:crear_varias_cajas' lote.pk %}" class="mt-3 inline-flex text-sm font-medium text-cyan-700 underline">¿Varias cajas iguales? Armar varias cajas</a>{% endif %}</header>
     <section class="rounded-2xl border border-cyan-100 bg-cyan-50 p-5 sm:p-6">
         <dl class="grid gap-5 text-sm sm:grid-cols-3">
             <div><dt class="text-slate-600">Total asignado</dt><dd class="mt-1 font-semibold">{{ lote.total_asignado|num }} kg</dd></div>
