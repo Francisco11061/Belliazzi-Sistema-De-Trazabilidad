@@ -29,6 +29,7 @@ class MatrizPermisosTests(DatosQR, TestCase):
         grupo("producto_terminado", ("OPERARIA", "ENCARGADA", "JEFE"), [
             ("lista_cajas", [], "get"), ("seleccionar_lote_caja", [], "get"), ("crear_caja", [l], "get"),
             ("detalle_caja", [c], "get"), ("caja_qr_png", [c], "get"), ("imprimir_caja_qr", [c], "get"),
+            ("crear_varias_cajas", [l], "get"), ("cajas_creadas", [l], "get"), ("imprimir_cajas_qr", [], "get"),
             ("consulta_caja_qr", [self.registro.identificador_qr], "get")])
         grupo("inventario", ("OPERARIA", "ENCARGADA", "JEFE"), [
             ("lista", [], "get"), ("lista_bajas", [], "get"),
